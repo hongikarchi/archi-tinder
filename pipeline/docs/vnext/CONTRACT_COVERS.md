@@ -1,4 +1,4 @@
-# vNext cover + analysis bundle contract v1
+# vNext cover + analysis bundle contract v1.1
 
 상태: WP0c 확정 계약. 커버는 단일 이미지의 `hero` 점수에서 파생하지 않고,
 한 건물의 후보들을 슬롯 목적에 맞게 비교해 선택한다.
@@ -18,12 +18,22 @@
 
 - rendering은 photo slot(`default`, exterior, interior, aerial, detail)에 들어갈 수 없다.
 - physical model, mixed, other는 gallery에는 남지만 v1 cover slot의 강제 fallback이 아니다.
-- 자격 이미지가 없으면 NULL + `review_required`; 다른 medium을 억지로 넣지 않는다.
+- 사용자 선택 5종 슬롯은 자격 이미지가 없으면 NULL + `review_required`; 다른 medium을 억지로 넣지 않는다.
+- **`default` 차선 사다리 (v1.1, 2026-10-29 사용자 결정).** 1차 자격 이미지가 없으면 아래 순서로
+  내려가 그 단계의 최선 이미지를 쓴다. 단계는 S4 selection 행에 `default_tier`(1~6)로 남긴다.
+  1. photograph + exterior + overall (non-aerial 우선, aerial overall 차선) — 위 1차 eligibility
+  2. photograph + exterior + site_context/element_detail (건물이 보이는 외관 부분)
+  3. photograph + interior/threshold + overall
+  4. rendering + overall (exterior 우선) — 미준공·계획안
+  5. physical_model + overall
+  6. drawing (perspective/axonometric 우선)
+  - in_scope=false 이미지(로고·인물·제품·텍스트)는 어느 단계에도 쓰지 않는다. 6단계까지 없으면 NULL.
+  - critical error는 "더 높은 단계 후보가 있는데 낮은 단계를 고른 경우"와 out-of-scope 선택이다.
 - 슬롯은 non-exclusive다. 동일 이미지가 여러 슬롯에서 실제 최선이면 재사용할 수 있다.
 - `covers_by_type`은 항상 `exterior`, `interior`, `drawing`, `aerial`, `detail` 정확히
   5개 키를 가진다. 후보가 없는 슬롯은 값을 JSON `null`로 두며 키를 생략하지 않는다.
 - default가 NULL이면 `review_required=true`이고 serving projection의
-  `is_publishable=false`다. 임의 fallback으로 publishable을 유지하지 않는다.
+  `is_publishable=false`다. 위 사다리 밖의 임의 fallback으로 publishable을 유지하지 않는다.
 
 ## 2. 3단계 선택
 
@@ -46,7 +56,7 @@ engine/version, `review_required`, supersession을 보존한다.
 
 - default는 건물 전체 외관을 읽을 수 있는 exterior overall을 최우선으로 한다.
 - 일반 외관이 없고 aerial overall이 건물 전체를 더 잘 설명할 때만 차선으로 쓴다.
-- 도면·detail·interior·비건축 이미지는 default critical error다.
+- 도면·detail·interior·비건축 이미지는 1단계 후보가 있을 때 default critical error다(§1 사다리).
 - gallery 순서는 S2/E3 canonical rerank 결과이며 cover 선정 때문에 이미지를 삭제하거나
   중복 삽입하지 않는다.
 
