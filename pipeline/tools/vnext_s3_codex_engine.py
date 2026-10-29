@@ -20,6 +20,14 @@ values, §4.1) with §5 applicability, plus a per-building default-cover pick
 
 The engine never reads gold or local labels; it only receives image files.
 
+Cover prompt versions (`cover --cover-version`):
+- 0.2.0: COVERS contract v1.0 (photo exterior overall only, else empty = NULL); images in idx order.
+  Reproducible: same prompt/schema/record shape as the WP3 N100 run.
+- 0.3.0 (default): COVERS contract v1.1 default fallback ladder (tiers 1..6); output adds
+  `default_tier`; images shuffled deterministically (sha256(salt|bld|idx)), opaque ids;
+  `--candidates` sends only a given idx subset per building; `--reuse-from` copies a complete ok
+  record with identical (version, prompt, model, candidate set) instead of a new call.
+
 Subcommands: `label`, `cover`, `quota` (tiny non-ephemeral call -> rate_limits from the rollout).
 No Neon/R2. Images are read from local files only (no network fetch here).
 """
@@ -41,7 +49,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 ENGINE = "vnext_s3_codex_compact"
-ENGINE_VERSION = "0.2.0"  # 0.1.0 = smoke prompt (prompt_label sha 7ede239e...); 0.2.0 = in_scope wording after smoke
+ENGINE_VERSION = "0.3.0"  # 0.3.0 = cover prompt v0.3 (COVERS v1.1 ladder) + candidate subset; label prompt unchanged
+LABEL_ENGINE_VERSION = "0.2.0"  # 0.1.0 = smoke prompt (prompt_label sha 7ede239e...); 0.2.0 = in_scope wording after smoke
+COVER_VERSIONS = ("0.2.0", "0.3.0")
+COVER_SHUFFLE_SALT = "vnext-codex-cover-shuffle-v1|"
 CONTRACT_VERSION = "vnext-gallery-semantics-contract-v1.4"
 CONTRACT_PATH = ROOT / "docs" / "vnext" / "CONTRACT_GALLERY_SEMANTICS.md"
 DEFAULT_MODEL = "gpt-6.1-sol"   # gpt-5.5 is rejected for ChatGPT-account codex (400 model_not_found)
@@ -102,6 +113,18 @@ Never acceptable: drawing, rendering, physical model, interior, close-up or deta
 Return {"ranked":[up to 3 acceptable idx, best first],"acceptable":[every acceptable idx]}. Both lists empty if no image is acceptable.
 """
 
+PROMPT_COVER_V03 = """All attached images belong to one architecture project. Image #k has idx k. Choose the default cover by this ladder; use the first tier that has a fit image:
+1 photograph, exterior, whole building or whole facade (eye-level or slightly elevated first; aerial only if no ground view reads as well)
+2 photograph, exterior, building partly visible (in its surroundings, or a facade part)
+3 photograph, interior or entrance/threshold, whole room or space
+4 rendering of the whole building or space (exterior first)
+5 photograph of a physical model
+6 drawing (perspective or axonometric first)
+Never: logo, text, people or event, product, furniture, artwork, material sample, collage without a dominant image, anything not showing the project.
+Return {"default_tier":"t","ranked":[up to 3 idx of tier t, best first],"acceptable":[every idx of tier t fit as default]}. If no tier applies: {"default_tier":"none","ranked":[],"acceptable":[]}.
+"""
+COVER_TIERS = ["1", "2", "3", "4", "5", "6", "none"]
+
 
 def _enum(vals):
     return {"type": "string", "enum": list(vals)}
@@ -117,6 +140,13 @@ SCHEMA_LABEL = {
 SCHEMA_COVER = {
     "type": "object", "additionalProperties": False, "required": ["ranked", "acceptable"],
     "properties": {"ranked": {"type": "array", "items": {"type": "integer"}},
+                   "acceptable": {"type": "array", "items": {"type": "integer"}}},
+}
+
+SCHEMA_COVER_V03 = {
+    "type": "object", "additionalProperties": False, "required": ["default_tier", "ranked", "acceptable"],
+    "properties": {"default_tier": _enum(COVER_TIERS),
+                   "ranked": {"type": "array", "items": {"type": "integer"}},
                    "acceptable": {"type": "array", "items": {"type": "integer"}}},
 }
 
@@ -143,7 +173,31 @@ def frozen_shas() -> dict:
             "prompt_label": sha256_bytes(PROMPT_LABEL.encode()),
             "prompt_cover": sha256_bytes(PROMPT_COVER.encode()),
             "schema_label": sha256_bytes(json.dumps(SCHEMA_LABEL, sort_keys=True).encode()),
-            "schema_cover": sha256_bytes(json.dumps(SCHEMA_COVER, sort_keys=True).encode())}
+            "schema_cover": sha256_bytes(json.dumps(SCHEMA_COVER, sort_keys=True).encode()),
+            "prompt_cover_v03": sha256_bytes(PROMPT_COVER_V03.encode()),
+            "schema_cover_v03": sha256_bytes(json.dumps(SCHEMA_COVER_V03, sort_keys=True).encode())}
+
+
+def cover_spec(version: str) -> dict:
+    """prompt/schema/validator/prompt sha of one cover prompt version."""
+    sh = frozen_shas()
+    if version == "0.2.0":
+        return {"prompt": PROMPT_COVER, "schema": SCHEMA_COVER, "validate": validate_cover,
+                "prompt_sha256": sh["prompt_cover"], "shuffle": False}
+    if version == "0.3.0":
+        return {"prompt": PROMPT_COVER_V03, "schema": SCHEMA_COVER_V03, "validate": validate_cover_v03,
+                "prompt_sha256": sh["prompt_cover_v03"], "shuffle": True}
+    raise ValueError(f"unknown cover version {version}")
+
+
+def shuffle_items(bld: str, its: list[dict]) -> list[dict]:
+    """Deterministic order: sha256(salt|bld|idx) asc. Depends only on (bld, idx), so a subset keeps the
+    relative order of the full gallery and identical candidate sets give identical requests."""
+    return sorted(its, key=lambda it: sha256_bytes(f"{COVER_SHUFFLE_SALT}{bld}|{it['idx']}".encode()))
+
+
+def candidate_sha(idx: list[int]) -> str:
+    return sha256_bytes(",".join(str(i) for i in sorted(idx)).encode())
 
 
 def now() -> str:
@@ -250,6 +304,20 @@ def validate_cover(obj: dict, n: int) -> list[str]:
         errs.append("cover_ranked_gt3")
     if not set(obj["ranked"]) <= set(obj["acceptable"]):
         errs.append("cover_ranked_not_subset_of_acceptable")
+    return errs
+
+
+def validate_cover_v03(obj: dict, n: int) -> list[str]:
+    if not isinstance(obj, dict) or obj.get("default_tier") not in COVER_TIERS:
+        return ["cover_tier_shape"]
+    errs = validate_cover(obj, n)
+    if errs:
+        return errs
+    if obj["default_tier"] == "none":
+        if obj["ranked"] or obj["acceptable"]:
+            errs.append("cover_null_tier_with_picks")
+    elif not obj["ranked"]:
+        errs.append("cover_tier_without_pick")
     return errs
 
 
@@ -560,7 +628,7 @@ def write_labels(out: Path, items: list[dict], args, wall: float, ledger: Ledger
         lab = r.get("labels")
         lines.append({"idx": it["idx"], "canonical_bld_id": it["canonical_bld_id"], "stratum": it["stratum"],
                       "image_asset_id": it["image_asset_id"], "sort_order": it["sort_order"],
-                      "engine": ENGINE, "engine_version": ENGINE_VERSION, "model": args.model,
+                      "engine": ENGINE, "engine_version": LABEL_ENGINE_VERSION, "model": args.model,
                       "reasoning_effort": args.effort, "contract_version": CONTRACT_VERSION,
                       "prompt_sha256": shas["prompt_label"], "transform_version": TRANSFORM_LABEL,
                       "pixel_sha256": it["pixel_sha256"], "status": r["status"], "attempt": r.get("attempt"),
@@ -638,6 +706,10 @@ def codex_version():
 
 # ------------------------------------------------------------------ cover stage
 def cover_building(bld: str, its: list[dict], args, ledger: Ledger, calls_fh, lock) -> dict:
+    ver = getattr(args, "cover_version", "0.2.0")
+    spec = cover_spec(ver)
+    if spec["shuffle"]:
+        its = shuffle_items(bld, its)
     n = len(its)
     result, attempts = None, []
     for attempt in (1, 2):
@@ -647,18 +719,20 @@ def cover_building(bld: str, its: list[dict], args, ledger: Ledger, calls_fh, lo
         tmp = Path(tempfile.mkdtemp(prefix="vnx_cx_"))
         try:
             prepped = prep_images([it["image_path"] for it in its], COVER_MAX_SIDE, tmp)
-            res = run_codex(PROMPT_COVER, SCHEMA_COVER, [p["path"] for p in prepped], tmp, args.model, args.effort)
+            res = run_codex(spec["prompt"], spec["schema"], [p["path"] for p in prepped], tmp, args.model, args.effort)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
         ledger.record(res["tokens"]["total"], n, attempt > 1)
         obj, perr = parse_json_text(res["text"])
-        errs = [perr] if perr else validate_cover(obj, n)
+        errs = [perr] if perr else spec["validate"](obj, n)
         call = {"ts": now(), "stage": "cover", "batch_id": f"cover_{bld}", "canonical_bld_id": bld,
                 "attempt": attempt, "idx": [it["idx"] for it in its], "n_images": n,
                 "sent": [{"idx": its[p["k"] - 1]["idx"], "sent_wh": p["sent_wh"], "sent_bytes": p["sent_bytes"]}
                          for p in prepped],
                 "tokens": res["tokens"], "seconds": res["seconds"], "rc": res["rc"], "errors": errs,
                 "codex_errors": res["errors"], "raw_text": res["text"]}
+        if ver != "0.2.0":
+            call["engine_version"] = ver
         with lock:
             calls_fh.write(json.dumps(call, ensure_ascii=False) + "\n")
             calls_fh.flush()
@@ -667,12 +741,18 @@ def cover_building(bld: str, its: list[dict], args, ledger: Ledger, calls_fh, lo
         if not errs:
             m = {k: its[k - 1]["idx"] for k in range(1, n + 1)}
             result = {"ranked_idx": [m[k] for k in obj["ranked"]], "acceptable_idx": sorted(m[k] for k in obj["acceptable"])}
+            if ver != "0.2.0":
+                result["default_tier"] = None if obj["default_tier"] == "none" else int(obj["default_tier"])
             break
     complete = result is not None or len(attempts) == 2
     rec = {"canonical_bld_id": bld, "n_images": n, "complete": complete, "attempts": attempts,
            "status": "ok" if result else ("failed" if complete else "not_run"),
-           "engine": ENGINE, "engine_version": ENGINE_VERSION, "model": args.model,
-           "prompt_sha256": frozen_shas()["prompt_cover"], "transform_version": TRANSFORM_COVER}
+           "engine": ENGINE, "engine_version": ver, "model": args.model,
+           "prompt_sha256": spec["prompt_sha256"], "transform_version": TRANSFORM_COVER}
+    if ver != "0.2.0":
+        rec["candidate_idx"] = sorted(it["idx"] for it in its)
+        rec["candidate_sha256"] = candidate_sha(rec["candidate_idx"])
+        rec["sent_order_idx"] = [it["idx"] for it in its]
     if result:
         rec.update(result)
         rec["default_cover_idx"] = result["ranked_idx"][0] if result["ranked_idx"] else None
@@ -680,36 +760,98 @@ def cover_building(bld: str, its: list[dict], args, ledger: Ledger, calls_fh, lo
     return rec
 
 
+def cover_key(rec: dict):
+    """Resume key: v0.2 = building; v0.3 = (building, version, candidate set)."""
+    if rec.get("engine_version", "0.2.0") == "0.2.0":
+        return rec["canonical_bld_id"]
+    return (rec["canonical_bld_id"], rec["engine_version"], rec["candidate_sha256"])
+
+
+def load_candidates(path: Path, by: dict) -> dict:
+    """{bld: [idx,...]} -> {bld: [items]}; every idx must be a fetched image of that building (fail-closed)."""
+    raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    cand = raw.get("candidates", raw) if isinstance(raw, dict) else None
+    if not isinstance(cand, dict):
+        raise SystemExit("candidates file must be {bld: [idx]} or {candidates: {bld: [idx]}}")
+    out = {}
+    for bld, idxs in cand.items():
+        own = {it["idx"]: it for it in by.get(bld, [])}
+        if not idxs or len(set(idxs)) != len(idxs) or any(i not in own for i in idxs):
+            raise SystemExit(f"candidates for {bld}: empty, duplicate or not a fetched image of the building")
+        out[bld] = [own[i] for i in idxs]
+    return out
+
+
+def reuse_record(src: list[dict], bld: str, its: list[dict], args, source: str):
+    """A complete ok record with identical version/prompt/model/candidate set (no new call)."""
+    spec = cover_spec(args.cover_version)
+    cs = candidate_sha([it["idx"] for it in its])
+    for r in src:
+        if (r.get("canonical_bld_id") == bld and r.get("complete") and r.get("status") == "ok"
+                and r.get("engine_version") == args.cover_version and r.get("prompt_sha256") == spec["prompt_sha256"]
+                and r.get("model") == args.model and r.get("candidate_sha256") == cs and not r.get("reused_from")):
+            out = dict(r)
+            out["reused_from"] = source
+            out["source_attempts"] = r["attempts"]
+            out["attempts"] = []
+            return out
+    return None
+
+
 def cmd_cover(args) -> int:
+    if args.cover_version not in COVER_VERSIONS:
+        raise SystemExit(f"--cover-version must be one of {COVER_VERSIONS}")
+    if args.cover_version == "0.2.0" and (args.candidates or args.reuse_from):
+        raise SystemExit("--candidates / --reuse-from need --cover-version 0.3.0")
     out = Path(args.out_dir)
     out.mkdir(parents=True, exist_ok=True)
     items = [it for it in load_items(Path(args.manifest), Path(args.fetch_log)) if it["image_path"]]
     by = {}
     for it in items:
         by.setdefault(it["canonical_bld_id"], []).append(it)
+    if args.candidates:
+        by = load_candidates(Path(args.candidates), by)
     blds = sorted(by)
     if args.buildings:
         blds = [b for b in blds if b in set(args.buildings.split(","))]
     cpath = out / "cover.jsonl"
-    done = {r["canonical_bld_id"] for r in read_jsonl(cpath) if r.get("complete")}
-    todo = [b for b in blds if b not in done]
+    done = {cover_key(r) for r in read_jsonl(cpath) if r.get("complete")}
+
+    def key_of(b):
+        if args.cover_version == "0.2.0":
+            return b
+        return (b, args.cover_version, candidate_sha([it["idx"] for it in by[b]]))
+
+    todo = [b for b in blds if key_of(b) not in done]
+    src = read_jsonl(Path(args.reuse_from)) if args.reuse_from else []
     ledger = Ledger(Path(args.ledger), args.token_cap, args.max_tokens_per_image, args.max_retry_rate,
                     args.min_calls_for_rate)
-    print(json.dumps({"buildings": len(blds), "skipped_done": len(done), "todo": len(todo)}), flush=True)
+    print(json.dumps({"buildings": len(blds), "skipped_done": len(blds) - len(todo), "todo": len(todo),
+                      "cover_version": args.cover_version}), flush=True)
     lock = threading.Lock()
     t0 = time.monotonic()
     with open(out / "calls.jsonl", "a", encoding="utf-8") as cfh, open(cpath, "a", encoding="utf-8") as ofh:
+        calls_todo = []
+        for b in todo:
+            r = reuse_record(src, b, by[b], args, str(args.reuse_from)) if src else None
+            if r is not None:
+                ofh.write(json.dumps(r, ensure_ascii=False) + "\n")
+                ofh.flush()
+                print(json.dumps({"canonical_bld_id": b, "status": r["status"], "reused_from": r["reused_from"]}), flush=True)
+            else:
+                calls_todo.append(b)
         with ThreadPoolExecutor(max_workers=max(1, args.workers)) as ex:
-            futs = [ex.submit(cover_building, b, by[b], args, ledger, cfh, lock) for b in todo]
+            futs = [ex.submit(cover_building, b, by[b], args, ledger, cfh, lock) for b in calls_todo]
             for f in as_completed(futs):
                 rec = f.result()
                 with lock:
                     ofh.write(json.dumps(rec, ensure_ascii=False) + "\n")
                     ofh.flush()
-                print(json.dumps({k: rec.get(k) for k in ("canonical_bld_id", "status", "ranked_idx", "attempts")}), flush=True)
+                print(json.dumps({k: rec.get(k) for k in ("canonical_bld_id", "status", "default_tier", "ranked_idx",
+                                                          "attempts")}), flush=True)
     wall = round(time.monotonic() - t0, 1)
-    ledger.d["runs"].append({"ts": now(), "stage": "cover", "out_dir": str(out), "calls": ledger.run_calls,
-                             "tokens": ledger.run_tokens, "images_sent": ledger.run_images,
+    ledger.d["runs"].append({"ts": now(), "stage": "cover", "cover_version": args.cover_version, "out_dir": str(out),
+                             "calls": ledger.run_calls, "tokens": ledger.run_tokens, "images_sent": ledger.run_images,
                              "stop_reason": ledger.stop_reason})
     ledger.save()
     lines = [r for r in read_jsonl(cpath) if r.get("complete")]
@@ -783,6 +925,11 @@ def main(argv=None) -> int:
             p.add_argument("--idx", default=None, help="comma list of idx (smoke subset)")
         else:
             p.add_argument("--buildings", default=None)
+            p.add_argument("--cover-version", default="0.3.0", choices=COVER_VERSIONS,
+                           help="0.2.0 = WP3 N100 prompt (reproducible); 0.3.0 = COVERS v1.1 ladder")
+            p.add_argument("--candidates", default=None, help="json {bld: [idx]} candidate subset (v0.3 only)")
+            p.add_argument("--reuse-from", default=None,
+                           help="cover.jsonl whose identical-request ok records are copied instead of a call")
     q = sub.add_parser("quota")
     common(q)
     q.add_argument("--label", default="")
