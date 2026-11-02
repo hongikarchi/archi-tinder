@@ -66,3 +66,10 @@ smoke dir은 별도라 production은 이 20동도 다시 호출(~226k tok, 무�
   첫 probe가 "unknown"에 기록되던 순서 수정. 테스트 2개 추가(23 passed).
 - 예상 토큰 정정: 444M은 smoke 20개 외삽 오류. dry-run 773개 기준 **394M**(+probe ~4.6M) → 승인 382M 대비 +4%, cap 460M.
 - 본 실행: `--out data/s3_full_v1/codex --follow --workers 2` (smoke 20개는 별도 dir이라 재호출, ~0.23M).
+
+## 2026-11-02 update
+- Measured quota: ~0.46M tokens per weekly 1% (11-02 01:22-06:19: 18.5M tokens = 30%→70%). ~46M/week, not the 146M lower bound assumed at launch.
+- User decisions: weekly stop line 70% → **90%** (launch now adds `--weekly-stop-pct 90`); cover candidates stay **top-12**.
+- Offline check on 2,270 codex covers: local-confident skip rejected (local top-1 in codex acceptable set 80.3% of 309); top-6/top-8 keep an acceptable image 97.45%/98.79% but save only 21%/14% (fixed ~4.5k tokens per call).
+- Driver fix dce199c: transient OSError (WinError 5) retries the job 3x with backoff instead of a hard stop.
+- ETA at 90%: ~9 weeks of codex-only usage (later if codex is used elsewhere).
