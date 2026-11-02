@@ -432,6 +432,37 @@ def test_usage_limit_error_requeues_and_pauses(env, monkeypatch):
     assert len(labels) == 12 and len(covers) == 4
 
 
+def test_transient_oserror_requeues_job(env, monkeypatch):
+    L, fake, out = env
+    orig = fake.__call__
+    state = {"n": 0}
+
+    def flaky(*a, **k):
+        state["n"] += 1
+        if state["n"] in (1, 3):
+            raise PermissionError(13, "access denied", None, 5, None)
+        return orig(*a, **k)
+
+    monkeypatch.setattr(cx, "run_codex", flaky)
+    clk = Clock()
+    assert runner(L, out, clock=clk, workers=1).run() == 0
+    assert C.OS_ERROR_BACKOFF_S in clk.slept
+    labels, covers = C.load_codex_latest(out)
+    assert len(labels) == 12 and len(covers) == 4
+
+
+def test_persistent_oserror_hard_stops(env, monkeypatch):
+    L, fake, out = env
+
+    def broken(*a, **k):
+        raise PermissionError(13, "access denied", None, 5, None)
+
+    monkeypatch.setattr(cx, "run_codex", broken)
+    assert runner(L, out, workers=1).run() == 2
+    prog = json.loads((out / "progress.json").read_text(encoding="utf-8"))
+    assert prog["hard_stop"] and "after 3 retries" in prog["stop_reason"]
+
+
 def test_retry_rate_guard(env):
     L, fake, out = env
     fake.invalid = {i: 2 for i in (100, 101, 102, 400, 401, 402, 403, 404, 405, 406, 407, 408)}

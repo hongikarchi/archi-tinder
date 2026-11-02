@@ -58,6 +58,7 @@ import shutil
 import sys
 import tempfile
 import time
+import traceback
 from collections import Counter, defaultdict, deque
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor
 from concurrent.futures import wait as fwait
@@ -79,6 +80,8 @@ COVER_VERSION = "0.3.0"
 LABEL_TPI_N100 = 1225.0
 COVER_A, COVER_B = 4494.5, 270.66
 PART_MAX_LINES = 50000
+OS_ERROR_RETRIES = 3  # per job; then hard stop
+OS_ERROR_BACKOFF_S = 10.0
 WEEK_MIN = 7 * 24 * 60
 
 AUTH_RE = re.compile(r"\b401\b|\b403\b|unauthori[sz]ed|not logged in|log ?in (again|required)|authenticat|"
@@ -545,6 +548,7 @@ class CodexRunner:
         self.deferred: set[tuple] = set()
         self.calls_since_probe = 0
         self.force_probe = False
+        self._os_retries: dict[int, int] = {}
         self.usage_hits = 0
         self.quota = None
         self.probe_hist: list[tuple] = []
@@ -1100,6 +1104,20 @@ class CodexRunner:
                     job = inflight.pop(f)
                     try:
                         res = f.result()
+                    except OSError as e:
+                        # transient Windows file/process locks (WinError 5, AV scans of the per-call temp dir):
+                        # work() writes nothing before it returns, so the job is safe to re-run
+                        self.log("worker OSError: " + "".join(traceback.format_exception(e)).strip().replace("\n", " | "))
+                        tries = self._os_retries.get(id(job), 0) + 1
+                        self._os_retries[id(job)] = tries
+                        if tries > OS_ERROR_RETRIES:
+                            self.hard_stop = self.hard_stop or f"worker_error: {fl._err(e)} (after {OS_ERROR_RETRIES} retries)"
+                            self.log(f"HARD STOP: {self.hard_stop}")
+                        else:
+                            self.log(f"retrying job after OSError ({tries}/{OS_ERROR_RETRIES})")
+                            self.sleep(OS_ERROR_BACKOFF_S * tries)
+                            q.appendleft(job)
+                        continue
                     except Exception as e:  # noqa: BLE001
                         self.hard_stop = self.hard_stop or f"worker_error: {fl._err(e)}"
                         self.log(f"HARD STOP: {self.hard_stop}")
