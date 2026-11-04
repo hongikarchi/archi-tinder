@@ -131,3 +131,11 @@ PYTHONIOENCODING=utf-8 nohup /c/Users/user/venvs/vnext-vision/Scripts/python.exe
 - 도구/테스트: `tools/vnext_s3_full_local.py` (smoke·launch 시 sha `d2f789bf…`, 하드닝 후 `e20bfc66…`), `tests/test_vnext_s3_full_local.py` (하드닝 후 24개; pytest 1386 pass / 0 fail)
 - `data/s3_full_v1/consistency_n100/`, `data/s3_full_v1_smoke/n10/`, `data/s3_full_v1_smoke/n500/` (`runs.jsonl`에 kill+resume 2회 기록)
 - smoke 측정 스크립트(일회성): scratchpad `s3smoke/{run_smoke.sh,monitor.py,analyze.py,verify_resume.py,detail.py}`
+
+## 2026-11-05 — local run COMPLETE
+
+- All 39,248 buildings / 699,038 images processed (finished 2026-11-04 20:16 UTC after many memory-reaper restarts; resume via checkpoint each time).
+- ok 698,790 / failed 248 (decode_error 195, http_404 53 — both non-retryable; `--retry-failed --dry-run` selects 0).
+- routed (codex label) 88,298 images; cover copies 417,858.
+- Kept on disk: codex label copies 5.83 GB, cover copies 14.24 GB, emb 1.61 GB, preds 2.46 GB.
+- Divisare cache-MISS slowdown on 2026-11-03 (80-106 s/img) worked around by running the 4,700 architizer-only buildings first (`--buildings-file`); MISS recovered to ~2 s by 2026-11-04.
