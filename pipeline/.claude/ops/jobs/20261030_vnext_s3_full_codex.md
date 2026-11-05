@@ -73,3 +73,13 @@ smoke dir은 별도라 production은 이 20동도 다시 호출(~226k tok, 무�
 - Offline check on 2,270 codex covers: local-confident skip rejected (local top-1 in codex acceptable set 80.3% of 309); top-6/top-8 keep an acceptable image 97.45%/98.79% but save only 21%/14% (fixed ~4.5k tokens per call).
 - Driver fix dce199c: transient OSError (WinError 5) retries the job 3x with backoff instead of a hard stop.
 - ETA at 90%: ~9 weeks of codex-only usage (later if codex is used elsewhere).
+
+## 2026-11-06 — codex run COMPLETE
+
+- Finished 2026-11-05 22:10 UTC (state=done, final=true, no hard stop, 0 deferred).
+- Labels: 39,248 buildings, 88,298 routed images, all status ok (1,231 tok/image).
+- Covers v1.1 (top-12): 39,248 buildings, all status ok. default_tier: 1=27,290 / 2=2,556 / 3=6,283 / 4=2,246 / 5=68 / 6=79 / none=726.
+- Tokens: ledger 404.5M (label 108.8M, cover 291.1M), under 460M cap; plan estimate was ~382M.
+- Weekly quota: paused once at 90% (2026-11-04 09:20 UTC); early resets on 11-02, 11-04 and 11-05 let it finish ahead of schedule. Weekly usage at finish 75%.
+- Transient WinError 5 on codex launch recurred throughout; the dce199c retry absorbed every case (no job hit 3 retries).
+- Next: S4 cover selection (decisions D1/D5 pending with user; D2 = deterministic + codex compare for close margins after N100 cost estimate; D4 = accept codex + tier_downgrade review flag).
