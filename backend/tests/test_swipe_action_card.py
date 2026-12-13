@@ -724,3 +724,80 @@ def test_converged_reload_with_hint_still_emits_unshown_action_card(auth_client,
         _stop_patches(patchers)
 
     assert data['next_image']['canonical_bld_id'] == _ACTION_CARD_ID
+
+
+# ---------------------------------------------------------------------------
+# Reload (GET state) of a non-converged session never re-serves a swiped card
+# ---------------------------------------------------------------------------
+
+def _swiped_then_exposed(auth_client, session_id, unswiped):
+    """Like a few cards, then expose them followed by `unswiped`. Return swiped ids."""
+    from apps.recommendation.models import AnalysisSession
+
+    swiped = _reach_analyzing(auth_client, session_id, start_idx=1)
+    AnalysisSession.objects.filter(session_id=session_id).update(
+        exposed_ids=swiped + unswiped)
+    return swiped
+
+
+@pytest.mark.django_db
+def test_reload_rejects_swiped_hint(auth_client, user_profile):
+    _, session_id = _create_session(auth_client, user_profile)
+    patchers = _apply_patches()
+    try:
+        swiped = _swiped_then_exposed(auth_client, session_id, ['B00010'])
+        data = _get_state(auth_client, session_id, swiped[-1])
+    finally:
+        _stop_patches(patchers)
+
+    assert data['next_image']['canonical_bld_id'] == 'B00010'
+    assert _exposed(session_id) == swiped + ['B00010']
+
+
+@pytest.mark.django_db
+def test_reload_honors_unswiped_hint(auth_client, user_profile):
+    _, session_id = _create_session(auth_client, user_profile)
+    patchers = _apply_patches()
+    try:
+        # An older unswiped card stays on screen while a newer one is exposed.
+        _swiped_then_exposed(auth_client, session_id, ['B00010', 'B00011'])
+        data = _get_state(auth_client, session_id, 'B00010')
+    finally:
+        _stop_patches(patchers)
+
+    assert data['next_image']['canonical_bld_id'] == 'B00010'
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('hint', ['B00001', ''])
+def test_reload_fallback_skips_swiped_cards(auth_client, user_profile, hint):
+    from apps.recommendation.models import AnalysisSession
+
+    _, session_id = _create_session(auth_client, user_profile)
+    patchers = _apply_patches()
+    try:
+        swiped = _swiped_then_exposed(auth_client, session_id, [])
+        # A swiped card sits last in exposed_ids.
+        AnalysisSession.objects.filter(session_id=session_id).update(
+            exposed_ids=['B00010'] + swiped)
+        data = _get_state(auth_client, session_id, hint)
+    finally:
+        _stop_patches(patchers)
+
+    assert data['next_image']['canonical_bld_id'] == 'B00010'
+
+
+@pytest.mark.django_db
+def test_reload_selects_new_card_when_every_exposed_card_is_swiped(auth_client, user_profile):
+    _, session_id = _create_session(auth_client, user_profile)
+    patchers = _apply_patches()
+    try:
+        swiped = _swiped_then_exposed(auth_client, session_id, [])
+        data = _get_state(auth_client, session_id, swiped[-1])
+    finally:
+        _stop_patches(patchers)
+
+    served = data['next_image']['canonical_bld_id']
+    assert served not in swiped
+    assert _exposed(session_id) == swiped + [served]
+    assert data['prefetch_image']['canonical_bld_id'] not in swiped + [served]
