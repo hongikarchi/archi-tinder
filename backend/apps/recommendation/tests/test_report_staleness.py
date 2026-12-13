@@ -11,7 +11,7 @@ from unittest.mock import patch
 from django.core.cache import cache
 
 from apps.recommendation.models import Project
-from apps.recommendation.report_signature import liked_count, liked_signature
+from apps.recommendation.report_signature import is_report_stale, liked_count, liked_signature
 
 
 @pytest.fixture(autouse=True)
@@ -151,6 +151,19 @@ class TestReportStale:
 
         _generate(auth_client, project, regenerate=True)
         assert _detail(auth_client, project)['report_stale'] is False
+
+    def test_dislike_change_does_not_make_report_stale(self, auth_client, user_profile):
+        """Product decision: only the liked set drives staleness; dislikes never do."""
+        project = _make_project(user_profile, disliked_ids=['D001'])
+        _generate(auth_client, project)
+        assert _detail(auth_client, project)['report_stale'] is False
+
+        project.disliked_ids = ['D001', 'D002', 'D003']
+        project.save(update_fields=['disliked_ids'])
+        cache.clear()
+        assert _detail(auth_client, project)['report_stale'] is False
+        project.refresh_from_db()
+        assert is_report_stale(project.final_report, project.liked_ids) is False
 
     def test_legacy_report_not_stale_until_removal(self, auth_client, user_profile):
         project = _make_project(user_profile, final_report={'summary': 'legacy'})

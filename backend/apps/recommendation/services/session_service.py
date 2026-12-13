@@ -469,6 +469,25 @@ def _v2_next_card(session, ctx, pool_ids, exposed_ids, emb, initial_batch):
     return engine.get_building_card(bid), bid
 
 
+def _v2_lookahead_cards(session, like_vectors, pool_ids, exposed_ids, emb, initial_batch):
+    """(prefetch_card, prefetch_card_2) behind the current card (spec §5-3).
+
+    `exposed_ids` must already include the current card. Never raises.
+    """
+    prefetch_card = None
+    prefetch_card_2 = None
+    try:
+        ctx = session_pool.build_session_ctx(session, like_vectors)
+        prefetch_card, pf1 = _v2_next_card(
+            session, ctx, pool_ids, exposed_ids, emb, initial_batch)
+        if pf1:
+            prefetch_card_2, _ = _v2_next_card(
+                session, ctx, pool_ids, exposed_ids + [pf1], emb, initial_batch)
+    except Exception:
+        logger.exception('taste_v2 prefetch failed for session %s', session.session_id)
+    return prefetch_card, prefetch_card_2
+
+
 def get_session_state(request, session):
     """Orchestrate session-state retrieval. Verbatim from SessionStateView.get."""
     # Completed session: tell the frontend to go to results
@@ -498,11 +517,23 @@ def get_session_state(request, session):
     like_vectors = hydrate_like_vectors(session) if session.like_vectors else []
     phase = session.phase
 
+    # Optional query param `current=<building_id>`: the card the client was displaying.
+    current_hint = request.query_params.get('current', '').strip()
+
     if phase == 'converged':
+        # Reload after the action card: re-serve the card the user is still looking
+        # at, so reloading neither swaps the card nor consumes the pool. Checked
+        # before the exhaustion guard: the last pool card may still be unswiped.
+        hint_card = None
+        if (session.action_card_shown
+                and current_hint in set(exposed_ids)
+                and not session.swipes.filter(canonical_bld_id=current_hint).exists()):
+            hint_card = engine.get_building_card(current_hint)  # None if not publishable
+
         residual = len([pid for pid in pool_ids if pid not in set(exposed_ids)]) if pool_ids else 0
         can_continue = (residual >= 1)
 
-        if residual == 0:
+        if residual == 0 and not hint_card:
             # Truly exhausted — terminal state.
             return Response({
                 'session_id':      str(session.session_id),
@@ -524,7 +555,12 @@ def get_session_state(request, session):
         prefetch_card = None
         prefetch_card_2 = None
 
-        if not session.action_card_shown:
+        if hint_card:
+            next_card = hint_card
+            prefetch_card, prefetch_card_2 = _v2_lookahead_cards(
+                session, like_vectors, pool_ids, exposed_ids, pool_embeddings,
+                initial_batch)
+        elif not session.action_card_shown:
             # Emit the action card exactly once (emit-once sentinel).
             next_card = _build_action_card()
             session.action_card_shown = True
@@ -565,40 +601,45 @@ def get_session_state(request, session):
         })
 
     # Recover the "current card" shown to the user.
-    # Optional query param `current=<building_id>` lets the frontend hint which card it
-    # was actually displaying (via instant-swap buffering). Without the hint we fall back
+    # The `current` hint lets the frontend say which card it was actually displaying
+    # (via instant-swap buffering). Without the hint we fall back
     # to exposed_ids[-1], which is the backend's last-selected next_image -- this may be
     # 1-2 cards ahead of what the user was looking at, but progress is still preserved.
-    current_hint = request.query_params.get('current', '').strip()
-    current_bid = None
-    pool_set = set(pool_ids)
-    if current_hint and (current_hint in set(exposed_ids) or current_hint in pool_set):
-        current_bid = current_hint
-        # If hint card wasn't in exposed_ids, add it so prefetch excludes it
-        if current_bid not in set(exposed_ids):
-            exposed_ids = exposed_ids + [current_bid]
-    elif exposed_ids:
-        current_bid = exposed_ids[-1]
-    elif initial_batch:
-        current_bid = initial_batch[0]
-    current_card = engine.get_building_card(current_bid) if current_bid else None
+    # An already swiped card is never re-served (a reload while the swipe POST is
+    # in flight sends a stale hint; judging it again would record it twice).
+    swiped = set(session.swipes.values_list('canonical_bld_id', flat=True))
+    candidates = list(reversed(exposed_ids)) if exposed_ids else initial_batch
+    if current_hint in set(exposed_ids) or current_hint in set(pool_ids):
+        candidates = [current_hint] + candidates
 
-    # Compute prefetch + prefetch_2 using current exposed_ids (already includes current_bid)
+    current_bid = None
+    current_card = None
+    for bid in candidates:
+        if bid not in swiped:
+            current_card = engine.get_building_card(bid)  # None if not publishable
+            if current_card:
+                current_bid = bid
+                break
+    # If the current card wasn't in exposed_ids, add it so prefetch excludes it
+    if current_bid and current_bid not in set(exposed_ids):
+        exposed_ids = exposed_ids + [current_bid]
+
     pool_embeddings = engine.get_pool_embeddings(pool_ids) if pool_ids else {}
 
-    prefetch_card = None
-    prefetch_card_2 = None
-    # taste_v2: both lookahead cards come from the selector (spec §5-3).
-    try:
+    # Every exposed card is judged: select the next one (persisted, as served).
+    if current_card is None and pool_ids:
         ctx = session_pool.build_session_ctx(session, like_vectors)
-        prefetch_card, pf1 = _v2_next_card(
-            session, ctx, pool_ids, exposed_ids, pool_embeddings, initial_batch)
-        if pf1:
-            prefetch_card_2, _ = _v2_next_card(
-                session, ctx, pool_ids, exposed_ids + [pf1], pool_embeddings,
-                initial_batch)
-    except Exception:
-        logger.exception('taste_v2 prefetch failed for session %s', session.session_id)
+        seen = exposed_ids + list(swiped - set(exposed_ids))
+        current_card, next_bid = _v2_next_card(
+            session, ctx, pool_ids, seen, pool_embeddings, initial_batch)
+        if current_card:
+            exposed_ids = exposed_ids + [next_bid]
+            session.exposed_ids = exposed_ids
+            session.save(update_fields=['exposed_ids'])
+
+    # Compute prefetch + prefetch_2 using current exposed_ids (already includes current_bid)
+    prefetch_card, prefetch_card_2 = _v2_lookahead_cards(
+        session, like_vectors, pool_ids, exposed_ids, pool_embeddings, initial_batch)
     return Response({
         'session_id':      str(session.session_id),
         'project_id':      str(session.project.project_id),

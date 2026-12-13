@@ -10,6 +10,7 @@ const TOAST_MS = 2000
 
 /**
  * useRegeneration — owner-only persona IMAGE + REPORT regeneration (FULL-REPORT-UI-1 WP2).
+ * Report regeneration also regenerates the persona image (skipped when an image job is busy).
  * Reusable on every screen that shows the persona image/report (report page,
  * result cards, post-save landing).
  *
@@ -86,11 +87,14 @@ export function useRegeneration({ projectId, enabled = false, axisScores = null,
     try {
       const data = await reportJobs.regenerate(projectId)
       if (!data?.final_report) throw new Error('empty report')
+      // Image regenerates with the report (global store; not awaited, own failed state).
+      const img = reportImageJobs.get(projectId)
+      if (!img.regen && img.status !== 'generating') reportImageJobs.regenerate(projectId)
       if (!aliveRef.current) return
       onDoneRef.current?.(data)
       showToast(t('persona.reportRegenDone'))
     } catch (err) {
-      console.error('[useRegeneration] generateReport failed:', err)
+      console.error(`[reportPath:useRegeneration.confirmReport] project=${projectId}`, err)
       if (aliveRef.current) setReportFailed(true)
     } finally {
       busyRef.current = false

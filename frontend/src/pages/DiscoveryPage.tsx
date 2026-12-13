@@ -43,8 +43,9 @@ const CONTINUE_AFTER_TRIGGER_KEY = 'discovery_continue_after_trigger'
 
 const TRIGGER_CARD_ID = '__taste_trigger__'
 
-// Blocking promote (trigger-card right swipe): POST timeout and max wait for the
-// first Taste card image before navigating to /swipe.
+// Promote-to-Taste: POST timeout (every caller) and, for the blocking promote
+// (trigger-card right swipe), max wait for the first Taste card image before
+// navigating to /swipe.
 const PROMOTE_TIMEOUT_MS = 30000
 const FIRST_CARD_IMAGE_MAX_WAIT_MS = 3000
 
@@ -221,9 +222,11 @@ export default function DiscoveryPage({ showToast, onLogout }) {
     () => localStorage.getItem('archithon_show_tutorial') === '1'
   )
   // Leave-warning modal state (DISCOVERY-PERF-3)
-  const [leaveModal, setLeaveModal] = useState(null)  // null | { proceed: fn }
+  const [leaveModal, setLeaveModal] = useState(null)  // null | { proceed: fn, error?: promote failure info }
   // True while the modal's auto-promote call is in-flight (>=10 path)
   const [leaveModalPromoting, setLeaveModalPromoting] = useState(false)
+  // Set when the modal is closed via "stay" while its promote is still running.
+  const leaveDismissedRef = useRef(false)
   // Stable ref to draftLikeCount for the guard closure (avoids stale closure issues).
   // Seeded with 0; the effect at lines 249-251 keeps it in sync after every render.
   const draftLikeCountRef = useRef(0)
@@ -342,7 +345,7 @@ export default function DiscoveryPage({ showToast, onLogout }) {
     }
   }, [])
 
-  // Keyboard swipe: ← pass, → like.
+  // Keyboard swipe: ← dislike, → like.
 
   // Inject trigger card when draftLikeCount first reaches threshold.
   // triggerShownRef is set INSIDE the updater so it is only marked true when the
@@ -469,14 +472,14 @@ export default function DiscoveryPage({ showToast, onLogout }) {
 
   // -- Swipe handlers --
   // Right (like): optimistic advance + POST feedback.
-  // Left (pass): optimistic advance + POST feedback (fire-and-forget, low-stakes).
+  // Left (dislike): optimistic advance + POST feedback (fire-and-forget, low-stakes).
   //
   // onCommit reads topCard via render closure: react-tinder-card captures the
   // onCardLeftScreen handler at drag-release, so `topCard` here is frozen to the
   // card that was on top when the swipe began (same mechanism as pre-refactor).
   const { onTinderSwipe, onCardLeftScreen } = useSwipeOrchestration({
     likeAction: 'like',
-    dismissAction: 'pass',
+    dismissAction: 'dislike',
     onCommit: (action) => {
       // -- 50-cap card (no deck behind it; the deck is not advanced) --
       if (capReached) {
@@ -529,13 +532,13 @@ export default function DiscoveryPage({ showToast, onLogout }) {
           })
           .catch((err) => { if (!(err instanceof VerifyRequiredError)) reportWriteError(showToast, t('discovery.toastLikeFailed')) })
       } else {
-        // Pass: server records it for dislike zone; failure is low-stakes but
+        // Dislike: server records it for dislike zone; failure is low-stakes but
         // we still surface it consistently per FRONT-UX silent-failure policy.
-        draftQueueRef.current.send(id => discoveryFeedback(bldId, 'pass', id))
+        draftQueueRef.current.send(id => discoveryFeedback(bldId, 'dislike', id))
           .then(res => {
             if (res.draftId) applyDraftId(res.draftId)
           })
-          .catch((err) => { if (!(err instanceof VerifyRequiredError)) reportWriteError(showToast, t('discovery.toastPassFailed')) })
+          .catch((err) => { if (!(err instanceof VerifyRequiredError)) reportWriteError(showToast, t('discovery.toastDislikeFailed')) })
       }
     },
   })
@@ -565,9 +568,10 @@ export default function DiscoveryPage({ showToast, onLogout }) {
     setPromoteLoading(true)
     if (blockUi) { setPromoteErrorInfo(null); setPromoteBlock('loading') }
     try {
-      const result = await (blockUi
-        ? promoteToTaste(draftQueueRef.current.getDraftId(), { timeoutMs: PROMOTE_TIMEOUT_MS })
-        : promoteToTaste(draftQueueRef.current.getDraftId()))
+      // Wait for every in-flight feedback POST (the server counts only committed
+      // likes); read the draft id AFTER the wait — the first feedback may create it.
+      await draftQueueRef.current.whenIdle()
+      const result = await promoteToTaste(draftQueueRef.current.getDraftId(), { timeoutMs: PROMOTE_TIMEOUT_MS })
       // Clear draft session state — a future Discovery visit starts fresh
       applyDraftId(null)
       setDraftLikeCount(0)
@@ -603,11 +607,11 @@ export default function DiscoveryPage({ showToast, onLogout }) {
         if (blockUi) setPromoteBlock('idle')
       } else {
         const info = describePromoteError(err)
-        console.warn('[promote-to-taste] failed', {
-          status: err?.status, detail: err?.data?.detail, name: err?.name, reason: info.reason,
+        console.error('[reportPath:promote] failed', {
+          status: err?.status, name: err?.name, reason: info.reason, code: info.code,
         })
         if (blockUi) {
-          // Overlay shows the failure reason + retry / back buttons (no toast).
+          // Overlay shows the failure panel + back / retry buttons (no toast).
           setPromoteErrorInfo(info)
           setPromoteBlock('error')
         } else {
@@ -631,8 +635,69 @@ export default function DiscoveryPage({ showToast, onLogout }) {
 
   // Leave modal dismissed via "stay": bring the swiped-away cap card back.
   function handleLeaveModalStay() {
+    leaveDismissedRef.current = true
     setLeaveModal(null)
     if (capReached && !leaveModalPromoting) restoreCapCard()
+  }
+
+  function leaveErrorText(info) {
+    return info.reason === 'server'
+      ? t('discovery.leaveModal.errorServer')
+      : promoteErrorText(t, { reason: info.reason })
+  }
+
+  // Leave modal, >=10 likes: auto-promote to Taste, then go where the user was
+  // originally headed (not forced to /swipe). On failure the modal stays open
+  // with the reason and "leave anyway" / "retry".
+  async function promoteAndLeave() {
+    const proceed = leaveModal.proceed
+    leaveDismissedRef.current = false
+    setLeaveModalPromoting(true)
+    try {
+      await draftQueueRef.current.whenIdle()
+      const result = await promoteToTaste(draftQueueRef.current.getDraftId(), { timeoutMs: PROMOTE_TIMEOUT_MS })
+      // Clear draft sessionStorage — same cleanup as handlePromoteToTaste
+      applyDraftId(null)
+      setDraftLikeCount(0)
+      setContinueAfterTrigger(false)
+      triggerShownRef.current = false
+      sessionStorage.removeItem(DRAFT_ID_KEY)
+      sessionStorage.removeItem(DRAFT_LIKES_KEY)
+      sessionStorage.removeItem(CONTINUE_AFTER_TRIGGER_KEY)
+      // Persist the session via App.jsx listener with skipNav:true so
+      // App stores the project / calls applySessionResponse but does NOT
+      // force-navigate to /swipe — proceed() will do the real navigation.
+      window.dispatchEvent(new CustomEvent('archithon:promote-to-taste', {
+        detail: { ...result, skipNav: true },
+      }))
+    } catch (err) {
+      console.error('[LeaveModal] auto-promote failed:', err)
+      // The user chose "stay" while this ran: never navigate.
+      if (leaveDismissedRef.current) {
+        if (capReached) restoreCapCard()
+        return
+      }
+      const info = describePromoteError(err)
+      const notEnough = err?.status === 400 && err?.data?.detail === 'not_enough_likes'
+      // verify_required / not_enough_likes can't be fixed by retrying here:
+      // toast and let the user go on.
+      if (!notEnough && info.reason !== 'verify_required' && !(err instanceof VerifyRequiredError)) {
+        setLeaveModal(m => m && { ...m, error: info })
+        return
+      }
+      showToast?.({ message: t('discovery.toastSaveFailedLeave'), type: 'warning' })
+    } finally {
+      setLeaveModalPromoting(false)
+    }
+    setLeaveModal(null)
+    if (leaveDismissedRef.current) {
+      // Promoted, but the user chose "stay": the draft is gone, so drop the
+      // cap / trigger cards and keep browsing.
+      setCapReached(false)
+      setDeck(prev => prev.filter(c => !isTriggerCard(c)))
+      return
+    }
+    proceed()
   }
 
   // Error panel: dismiss the overlay and fall back to the persistent
@@ -867,45 +932,19 @@ export default function DiscoveryPage({ showToast, onLogout }) {
           likeCount={draftLikeCount}
           converged={draftLikeCount >= TASTE_NUDGE_THRESHOLD}
           promoting={leaveModalPromoting}
+          errorMessage={leaveModal.error ? leaveErrorText(leaveModal.error) : null}
           onStay={handleLeaveModalStay}
-          onLeave={async () => {
-            if (draftLikeCount >= TASTE_NUDGE_THRESHOLD) {
-              // Auto-promote path: persist the Taste session, then go where the
-              // user was originally headed (not forced to /swipe).
-              const proceed = leaveModal.proceed
-              setLeaveModalPromoting(true)
-              try {
-                const result = await promoteToTaste(draftQueueRef.current.getDraftId())
-                // Clear draft sessionStorage — same cleanup as handlePromoteToTaste
-                applyDraftId(null)
-                setDraftLikeCount(0)
-                setContinueAfterTrigger(false)
-                triggerShownRef.current = false
-                sessionStorage.removeItem(DRAFT_ID_KEY)
-                sessionStorage.removeItem(DRAFT_LIKES_KEY)
-                sessionStorage.removeItem(CONTINUE_AFTER_TRIGGER_KEY)
-                // Persist the session via App.jsx listener with skipNav:true so
-                // App stores the project / calls applySessionResponse but does NOT
-                // force-navigate to /swipe — proceed() will do the real navigation.
-                window.dispatchEvent(new CustomEvent('archithon:promote-to-taste', {
-                  detail: { ...result, skipNav: true },
-                }))
-              } catch (err) {
-                console.error('[LeaveModal] auto-promote failed:', err)
-                // Surface a brief error toast but do NOT trap the user — still let
-                // them proceed to their intended destination.
-                if (showToast) showToast(t('discovery.toastSaveFailedLeave'), 'warning')
-              } finally {
-                setLeaveModalPromoting(false)
-              }
-              setLeaveModal(null)
-              proceed()
-            } else {
-              // 1-9 likes: skip promotion and leave immediately (draft board is kept)
-              const proceed = leaveModal.proceed
-              setLeaveModal(null)
-              proceed()
+          onRetry={promoteAndLeave}
+          onLeave={() => {
+            // 1-9 likes, or "leave anyway" after a failed promote: go straight
+            // to the intended destination (the draft board is kept).
+            if (draftLikeCount >= TASTE_NUDGE_THRESHOLD && !leaveModal.error) {
+              promoteAndLeave()
+              return
             }
+            const proceed = leaveModal.proceed
+            setLeaveModal(null)
+            proceed()
           }}
         />
       )}

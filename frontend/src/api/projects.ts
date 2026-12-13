@@ -98,11 +98,16 @@ export async function deleteProject(projectId) {
   }
 }
 
-export async function generateReport(projectId, { regenerate = false } = {}) {
+export async function generateReport(projectId, { regenerate = false, clientLikedCount }: { regenerate?: boolean, clientLikedCount?: number } = {}) {
   // 202 in_progress (server-side dedupe of a duplicate request) is polled, not returned.
+  // clientLikedCount: liked buildings the client believes the board has; the server
+  // briefly waits for late swipe writes when it sees fewer. Omitted when unknown.
+  const count = Number.isInteger(clientLikedCount) && clientLikedCount >= 0 ? { client_liked_count: clientLikedCount } : null
   return postUntilReady(ctx => callApi(
     'POST', `/projects/${projectId}/report/generate/`,
-    regenerate ? (ctx ? { regenerate: true, if_generation: ctx.basedOn } : { regenerate: true }) : undefined,
+    regenerate
+      ? (ctx ? { regenerate: true, if_generation: ctx.basedOn, ...count } : { regenerate: true, ...count })
+      : (count || undefined),
   ))
 }
 

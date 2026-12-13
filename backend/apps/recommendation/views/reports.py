@@ -66,47 +66,121 @@ class ProjectReportGenerateView(APIView):
             return Response({'final_report': project.final_report, 'axis_scores': project.axis_scores})
 
         prev_gen = _generation_id(project.final_report)
-        liked_id_strings = _liked_id_only(project.liked_ids)
-        if not liked_id_strings:
-            return Response({'detail': 'No liked buildings yet'}, status=status.HTTP_400_BAD_REQUEST)
-
-        # Signature of the liked set this request will build from, and of the
-        # report stored when the request arrived. The manual "regenerate report"
-        # button (useRegeneration) deliberately asks for a fresh LLM report even
-        # when the stored one is NOT stale, so equality of the two must NOT
-        # short-circuit. Dedupe is instead per-project (cache lock below) plus a
-        # post-lock check that only fires when ANOTHER request committed a
-        # current-signature report while we were generating.
-        current_sig = liked_signature(liked_id_strings)
         fr = project.final_report
         prev_sig = fr.get('source_signature') if isinstance(fr, dict) else None
 
-        # Optimistic re-POST guard: a follower that got 202 re-POSTs
-        # {regenerate: true, if_generation: <based_on>}. If the stored report was
-        # regenerated since (generation_id differs) AND was built from the
-        # current liked set, hand it back -- no 2nd LLM call. A newer report from
-        # an OLDER liked set (leader started before more likes) must not satisfy
-        # an explicit regenerate: fall through and generate fresh.
-        if (
-            fr
-            and 'if_generation' in request.data
-            and request.data.get('if_generation') != prev_gen
-            and prev_sig == current_sig
-        ):
-            return Response({'final_report': fr, 'axis_scores': project.axis_scores})
-
+        # Lock before the like recheck: only the lock holder may sleep waiting
+        # for late likes, so parallel POSTs cannot pile up sleeping threads.
+        # (cache lock, no DB transaction is open during the wait.)
         lock_key = _report_lock_key(pk)
         lock_token = uuid.uuid4().hex
         if not cache.add(lock_key, lock_token, REPORT_LOCK_TTL):
-            return self._wait_for_leader(pk, lock_key, prev_sig, prev_gen, current_sig)
+            return self._follow(request, pk, project, lock_key, prev_sig, prev_gen)
 
         try:
-            return self._generate(request, pk, profile, project, liked_id_strings, current_sig, prev_sig)
+            # T1-c-1: if the client says the board has more likes than the server
+            # sees, give in-flight swipe writes a short bounded window to land.
+            liked_entries, like_count_mismatch = self._await_client_likes(
+                project, request.data.get('client_liked_count'),
+            )
+            liked_id_strings = _liked_id_only(liked_entries)
+            if not liked_id_strings:
+                return self._no_likes_response()
+
+            # Signature of the liked set this request will build from. The manual
+            # "regenerate report" button (useRegeneration) deliberately asks for a
+            # fresh LLM report even when the stored one is NOT stale, so equality
+            # with prev_sig must NOT short-circuit. Dedupe is the per-project lock
+            # plus a post-lock check that only fires when ANOTHER request
+            # committed a current-signature report while we were generating.
+            current_sig = liked_signature(liked_id_strings)
+            stored = self._regenerated_since(request, project, prev_gen, current_sig)
+            if stored is not None:
+                return stored
+
+            return self._generate(
+                request, pk, profile, project, liked_id_strings, current_sig, prev_sig,
+                like_count_mismatch,
+            )
         finally:
             # Release only our own lock (get-then-delete race accepted, see
             # IMAGE_LOCK_TTL note).
             if cache.get(lock_key) == lock_token:
                 cache.delete(lock_key)
+
+    def _follow(self, request, pk, project, lock_key, prev_sig, prev_gen):
+        """Duplicate POST while a leader holds the lock: no like recheck here."""
+        liked_id_strings = _liked_id_only(project.liked_ids)
+        client_count = self._client_count(request.data.get('client_liked_count'))
+        if client_count is not None and liked_count(project.liked_ids) < client_count:
+            # Server is behind the client: the signature is read after the leader
+            # (which does wait for late likes) finishes.
+            return self._wait_for_leader(pk, lock_key, prev_sig, prev_gen, None)
+        if not liked_id_strings:
+            return self._no_likes_response()
+        current_sig = liked_signature(liked_id_strings)
+        stored = self._regenerated_since(request, project, prev_gen, current_sig)
+        if stored is not None:
+            return stored
+        return self._wait_for_leader(pk, lock_key, prev_sig, prev_gen, current_sig)
+
+    @staticmethod
+    def _no_likes_response():
+        return Response({'detail': 'No liked buildings yet'}, status=status.HTTP_400_BAD_REQUEST)
+
+    @staticmethod
+    def _regenerated_since(request, project, prev_gen, current_sig):
+        """Optimistic re-POST guard.
+
+        A follower that got 202 re-POSTs {regenerate: true, if_generation:
+        <based_on>}. If the stored report was regenerated since (generation_id
+        differs) AND was built from the current liked set, hand it back -- no 2nd
+        LLM call. A newer report from an OLDER liked set (leader started before
+        more likes) must not satisfy an explicit regenerate.
+        """
+        fr = project.final_report
+        if (
+            fr
+            and 'if_generation' in request.data
+            and request.data.get('if_generation') != prev_gen
+            and isinstance(fr, dict)
+            and fr.get('source_signature') == current_sig
+        ):
+            return Response({'final_report': fr, 'axis_scores': project.axis_scores})
+        return None
+
+    @staticmethod
+    def _client_count(raw):
+        """`client_liked_count` as a non-negative int, else None."""
+        if isinstance(raw, bool) or not isinstance(raw, int) or raw < 0:
+            return None
+        return raw
+
+    @classmethod
+    def _await_client_likes(cls, project, client_count):
+        """Return (liked_entries, mismatch).
+
+        `client_count` is the optional `client_liked_count` body field. Missing
+        or invalid -> no check (backward compatible). When the server's distinct
+        liked count is lower, re-read the board's liked ids every
+        report_like_recheck_interval_s until it catches up or
+        report_like_recheck_max_s elapses. Never raises; mismatch=True means the
+        report is built from fewer likes than the client reported (a later like
+        changes source_signature, so report_stale turns true on its own).
+        """
+        entries = project.liked_ids
+        client_count = cls._client_count(client_count)
+        if client_count is None or liked_count(entries) >= client_count:
+            return entries, False
+        max_wait = float(RC.get('report_like_recheck_max_s', 3.0))
+        interval = max(float(RC.get('report_like_recheck_interval_s', 0.5)), 0.05)
+        deadline = time.monotonic() + max_wait
+        while time.monotonic() < deadline:
+            time.sleep(interval)
+            entries = Project.objects.filter(pk=project.pk).values_list('liked_ids', flat=True).first()
+            if liked_count(entries) >= client_count:
+                return entries, False
+        return entries, True
 
     @staticmethod
     def _stored_response(pk):
@@ -132,6 +206,9 @@ class ProjectReportGenerateView(APIView):
         # leaves the pre-request report in place.
         stored = self._stored_response(pk)
         if stored is not None:
+            if current_sig is None:
+                liked = Project.objects.filter(project_id=pk).values_list('liked_ids', flat=True).first()
+                current_sig = liked_signature(_liked_id_only(liked))
             fr = stored.data['final_report']
             new_gen = _generation_id(fr)
             if new_gen != prev_gen:
@@ -148,7 +225,8 @@ class ProjectReportGenerateView(APIView):
                 )
         return Response({'detail': 'Report generation failed.'}, status=status.HTTP_502_BAD_GATEWAY)
 
-    def _generate(self, request, pk, profile, project, liked_id_strings, current_sig, prev_sig):
+    def _generate(self, request, pk, profile, project, liked_id_strings, current_sig, prev_sig,
+                  like_count_mismatch=False):
         # BACK-LLM-5: ground the report in BOTH sides of the swipe history +
         # the requesting profile's language preference (fallback 'ko').
         disliked_id_strings = list(project.disliked_ids or [])
@@ -158,8 +236,14 @@ class ProjectReportGenerateView(APIView):
             pk, bool(request.data.get('regenerate')), liked_count(liked_id_strings),
         )
 
+        # The report's single buildings query also returns the liked buildings'
+        # embeddings; compute_axis_scores reuses them instead of re-querying.
+        embedding_sink = {}
         try:
-            report = services.generate_persona_report(liked_id_strings, disliked_id_strings, language)
+            report = services.generate_persona_report(
+                liked_id_strings, disliked_id_strings, language,
+                embedding_sink=embedding_sink,
+            )
         except (ValueError, RuntimeError) as e:
             return Response(
                 {'detail': str(e), 'error_type': type(e).__name__},
@@ -172,7 +256,8 @@ class ProjectReportGenerateView(APIView):
                 status=status.HTTP_404_NOT_FOUND,
             )
 
-        axis_scores = compute_axis_scores(liked_id_strings)
+        # Empty sink (mocked/failed prefetch) -> None -> compute_axis_scores queries itself.
+        axis_scores = compute_axis_scores(liked_id_strings, embeddings=embedding_sink or None)
 
         # FULL-REPORT-UI-1: stamp which liked set this report was built from so
         # ProjectSerializer.report_stale can detect later liked-building changes.
@@ -241,7 +326,10 @@ class ProjectReportGenerateView(APIView):
                 'Report built from %d likes but board now has %d (project=%s)',
                 liked_used, liked_now, pk,
             )
-        return Response({'final_report': report, 'axis_scores': axis_scores})
+        body = {'final_report': report, 'axis_scores': axis_scores}
+        if like_count_mismatch:
+            body['like_count_mismatch'] = True
+        return Response(body)
 
 
 class ProjectReportImageFetchView(APIView):

@@ -66,6 +66,18 @@ def _make_cursor_for_ids(id_to_seed):
     return cursor, rows_data
 
 
+@pytest.fixture(autouse=True)
+def _binary_fetch_via_mock_cursor():
+    """get_pool_embeddings reads through _fetch_rows_binary (raw psycopg cursor).
+    Route it through the mocked engine.connection.cursor() these tests set up."""
+    def _shim(sql, params):
+        with engine_module.connection.cursor() as cur:
+            cur.execute(sql, params)
+            return cur.fetchall()
+    with patch.object(engine_module, '_fetch_rows_binary', _shim):
+        yield
+
+
 _FAKE_POOL_ALL = [f'B{str(i).zfill(5)}' for i in range(1, 16)]
 
 
@@ -148,7 +160,7 @@ class TestBuildingCacheBasics:
             result = get_pool_embeddings(['B00001', 'B00003'])
 
         # DB should have been queried only for B00003
-        executed_params = cursor2.execute.call_args[0][1]
+        executed_params = cursor2.execute.call_args[0][1][0]
         assert 'B00003' in executed_params
         assert 'B00001' not in executed_params
 
@@ -258,7 +270,7 @@ class TestEscalationCacheRetention:
         assert stats['cache_misses'] == 2, f"Expected 2 misses; got {stats['cache_misses']}"
 
         # DB query should only have requested B00004 and B00005
-        executed_params = cursor_esc.execute.call_args[0][1]
+        executed_params = cursor_esc.execute.call_args[0][1][0]
         assert 'B00004' in executed_params
         assert 'B00005' in executed_params
         assert 'B00001' not in executed_params

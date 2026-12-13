@@ -1,33 +1,16 @@
 /**
- * utils/reportStale.js
- * FULL-REPORT-UI-1: deleting liked buildings no longer regenerates the persona
- * report on the spot. The server flags the board `report_stale`; the owner's
- * next open of the report page regenerates it once.
+ * utils/reportStale.ts
+ * Persona report staleness helpers. The server flags the board `report_stale`;
+ * the owner sees a notice and a manual regenerate button (no auto-regenerate on open).
  */
-
-/** Stale flag from the board payload (server always sends a boolean; undefined = false). */
-export function isReportStale(board?: { report_stale?: unknown } | null): boolean {
-  if (!board) return false
-  return board.report_stale === true
-}
-
-/**
- * Owner opens a board whose EXISTING report is stale and which still has liked
- * buildings. Never for a first generation: a report produced in this visit
- * (`hasLocalReport`) or one that arrived with the swipe-end save flow
- * (`freshlySaved`, report generated seconds ago for this very liked set) is fresh
- * by definition, so the "regenerating because of changes" flow must not run.
- */
-export function shouldRegenerateOnOpen({ isOwner, board, hasLocalReport = false, freshlySaved = false }: { isOwner?: boolean; board?: any; hasLocalReport?: boolean; freshlySaved?: boolean }) {
-  if (hasLocalReport || freshlySaved) return false
-  return !!(isOwner && board && board.final_report && isReportStale(board) && board.liked_ids?.length > 0)
-}
 
 /**
  * Swipe session just completed (incl. a board resumed via "continue exploring").
  * Regenerate the persona report (+ image) only when a report ALREADY existed for
  * the board and the liked set grew during this session. A first generation
  * (`hadReport` false) keeps the normal non-regenerate path.
+ *  - pendingLikes: likes whose POST has not committed (the user did not wait).
+ *    The server flag cannot include them yet, so they force regeneration.
  *  - reportStale: `board.report_stale` re-fetched after the swipes (true = server
  *    says the liked set no longer matches the report). null/undefined = unknown.
  *  - newLikes: likes recorded since the session was resumed. Local fallback only:
@@ -36,8 +19,9 @@ export function shouldRegenerateOnOpen({ isOwner, board, hasLocalReport = false,
  *  - reportSigned: the fetched report carries a source_signature, so a non-null
  *    reportStale is authoritative (false beats a stale local like counter).
  */
-export function shouldRegenerateAfterSession({ hadReport, newLikes = 0, reportStale = null, reportSigned = false }: { hadReport?: boolean; newLikes?: number; reportStale?: boolean | null; reportSigned?: boolean }) {
+export function shouldRegenerateAfterSession({ hadReport, newLikes = 0, reportStale = null, reportSigned = false, pendingLikes = 0 }: { hadReport?: boolean; newLikes?: number; reportStale?: boolean | null; reportSigned?: boolean; pendingLikes?: number }) {
   if (!hadReport) return false
+  if (pendingLikes > 0) return true
   if (reportStale === true) return true
   if (reportStale === false && reportSigned) return false
   return newLikes > 0
@@ -52,6 +36,15 @@ export function shouldRegenerateAfterSession({ hadReport, newLikes = 0, reportSt
 export function shouldFetchBoardBeforeReport(project?: any): boolean {
   if (!project) return false
   return !(project.isTemp === true && !project.finalReport && !project.reportImage)
+}
+
+/**
+ * Whether the swipe-end flow may reset the local like counter. Only when the
+ * report is known fresh: a generation succeeded, or nothing was needed AND the
+ * board state was actually fetched (a failed fetch is unknown, not "no changes").
+ */
+export function isReportKnownFresh({ generating, generated, fetchFailed = false }: { generating: boolean; generated: boolean; fetchFailed?: boolean }): boolean {
+  return generating ? generated : !fetchFailed
 }
 
 /** Board name from a fresh GET /projects/:id/ payload, or null (fetch failed / blank). */
@@ -72,7 +65,35 @@ export function countDistinctLiked(board?: any): number {
 }
 
 /**
- * Why a stale report is regenerated: buildings 'added', 'removed', or 'changed'
+ * Distinct liked cards on a local project (`likedBuildings`, keyed by `image_id`),
+ * or undefined when unknown (not an array / a card without an id). Sent to the
+ * server as `client_liked_count`; omit the field when undefined.
+ */
+export function countDistinctLikedCards(cards?: any, extra = 0): number | undefined {
+  if (!Array.isArray(cards)) return undefined
+  const set = new Set<string>()
+  for (const c of cards) {
+    const id = c?.image_id ?? c?.id
+    if (id === undefined || id === null || id === '') return undefined
+    set.add(String(id))
+  }
+  return set.size + Math.max(0, extra)
+}
+
+/**
+ * `client_liked_count` for a swipe-end regeneration. A resumed board's local
+ * cards hold only this session's likes, so the fetched board (+ likes still
+ * saving) can be the larger, truer number. undefined = unknown (omit).
+ */
+export function regenClientLikedCount({ cards, extraLikes = 0, board, pendingLikes = 0 }: { cards?: any; extraLikes?: number; board?: any; pendingLikes?: number }): number | undefined {
+  const local = countDistinctLikedCards(cards, extraLikes)
+  const server = board ? countDistinctLiked(board) + pendingLikes : 0
+  if (local === undefined) return server || undefined
+  return Math.max(local, server)
+}
+
+/**
+ * Why a report is stale: buildings 'added', 'removed', or 'changed'
  * (swap, or legacy report without `source_count`).
  */
 export function staleReason({ likedCount, report }: { likedCount: number; report?: { source_count?: any } | null }): 'added' | 'removed' | 'changed' {
@@ -81,15 +102,4 @@ export function staleReason({ likedCount, report }: { likedCount: number; report
   if (likedCount > src) return 'added'
   if (likedCount < src) return 'removed'
   return 'changed'
-}
-
-const STALE_REASON_KEYS: Record<string, string> = {
-  added: 'persona.staleAdded',
-  removed: 'persona.staleRemoved',
-  changed: 'persona.staleRegenerating',
-}
-
-/** i18n key for the regeneration notice of a stale report. */
-export function staleReasonKey(args: Parameters<typeof staleReason>[0]) {
-  return STALE_REASON_KEYS[staleReason(args)]
 }

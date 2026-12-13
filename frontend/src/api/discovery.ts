@@ -14,8 +14,8 @@ export async function fetchDiscoveryFeed(bufferIds: string[] = []) {
   }
 }
 
-export async function discoveryFeedback(canonicalBldId: string, action: string, draftId?: string | number | null) {
-  const body: { canonical_bld_id: string, action: string, timezone_offset_minutes: number, draft_id?: string | number } = {
+export async function discoveryFeedback(canonicalBldId: string, action: 'like' | 'dislike', draftId?: string | number | null) {
+  const body: { canonical_bld_id: string, action: 'like' | 'dislike', timezone_offset_minutes: number, draft_id?: string | number } = {
     canonical_bld_id: canonicalBldId,
     action,
     timezone_offset_minutes: new Date().getTimezoneOffset(),
@@ -26,7 +26,7 @@ export async function discoveryFeedback(canonicalBldId: string, action: string, 
     return {
       draftId: data.draft_id ?? null,
       draftLikeCount: data.draft_like_count ?? 0,
-      draftPassCount: data.draft_pass_count ?? 0,
+      draftDislikeCount: data.draft_dislike_count ?? 0,
       likeCapReached: data.like_cap_reached ?? false,
     }
   } catch (err) {

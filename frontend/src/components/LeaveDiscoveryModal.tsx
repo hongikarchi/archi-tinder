@@ -14,19 +14,29 @@ import styles from './LeaveDiscoveryModal.module.css'
  *                 leave pill shows a spinner + "Saving…"
  *  - `onStay`     "Keep exploring" and Modal close (Esc / backdrop / X)
  *  - `onLeave`    "Leave anyway"
+ *  - `errorMessage` set when the auto-promote failed: shows that line and swaps
+ *                 the pills for compact "leave" / "retry" (`onRetry`) buttons
  */
 interface LeaveDiscoveryModalProps {
   likeCount: number
   converged: boolean
   promoting?: boolean
+  errorMessage?: string | null
   onStay: () => void
   onLeave: () => void
+  onRetry: () => void
 }
 
-export default function LeaveDiscoveryModal({ likeCount, converged, promoting, onStay, onLeave }: LeaveDiscoveryModalProps) {
+export default function LeaveDiscoveryModal({ likeCount, converged, promoting, errorMessage, onStay, onLeave, onRetry }: LeaveDiscoveryModalProps) {
   const { t } = useTranslation()
   const title = converged ? t('discovery.leaveModal.titleConverged') : t('discovery.leaveModal.titleDraft')
   const body = converged ? t('discovery.leaveModal.bodyConverged') : t('discovery.leaveModal.bodyDraft')
+  const saving = (
+    <>
+      <span aria-hidden="true" className={styles.spinner} style={{ animation: 'spin 0.8s linear infinite' }} />
+      {t('discovery.leaveModal.saving')}
+    </>
+  )
 
   return (
     <Modal
@@ -73,45 +83,42 @@ export default function LeaveDiscoveryModal({ likeCount, converged, promoting, o
         {body}
       </p>
 
+      {errorMessage && <p className={styles.errorLine} role="alert">{errorMessage}</p>}
+
       <div className={styles.choices}>
         <div className={styles.moons} aria-hidden="true">
           <div className={`${styles.moon} ${styles.moonLeft}`}><div className={styles.blob} /></div>
           <div className={`${styles.moon} ${styles.moonRight}`}><div className={styles.blob} /></div>
         </div>
-        <div className={styles.row}>
-          <button
-            type="button"
-            className={`${styles.pill} ${styles.ghost}`}
-            onClick={onLeave}
-            disabled={promoting}
-          >
-            {promoting ? (
-              <>
-                <span
-                  aria-hidden="true"
-                  style={{
-                    display: 'inline-block',
-                    width: 16,
-                    height: 16,
-                    borderRadius: '50%',
-                    border: '2px solid color-mix(in srgb, var(--color-text) 18%, transparent)',
-                    borderTopColor: 'var(--color-text)',
-                    animation: 'spin 0.8s linear infinite',
-                  }}
-                />
-                {t('discovery.leaveModal.saving')}
-              </>
-            ) : t('discovery.leaveModal.leave')}
-          </button>
-          <button
-            type="button"
-            className={`${styles.pill} ${styles.solid}`}
-            onClick={onStay}
-            disabled={promoting}
-          >
-            {t('discovery.leaveModal.stay')}
-          </button>
-        </div>
+        {errorMessage ? (
+          <div className={`${styles.row} ${styles.compactRow}`}>
+            <button type="button" className={`${styles.compact} ${styles.compactGhost}`} onClick={onLeave} disabled={promoting}>
+              {t('discovery.leaveModal.leave')}
+            </button>
+            <button type="button" className={`${styles.compact} ${styles.compactSolid}`} onClick={onRetry} disabled={promoting}>
+              {promoting ? saving : t('discovery.retry')}
+            </button>
+          </div>
+        ) : (
+          <div className={styles.row}>
+            <button
+              type="button"
+              className={`${styles.pill} ${styles.ghost}`}
+              onClick={onLeave}
+              disabled={promoting}
+            >
+              {promoting ? saving : t('discovery.leaveModal.leave')}
+            </button>
+            <button
+              type="button"
+              className={`${styles.pill} ${styles.solid}`}
+              onClick={onStay}
+              disabled={promoting}
+            >
+              {t('discovery.leaveModal.stay')}
+            </button>
+          </div>
+        )}
       </div>
     </Modal>
   )

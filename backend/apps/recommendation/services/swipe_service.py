@@ -15,6 +15,8 @@ Mock-patch discipline (CRITICAL):
   so ``apps.recommendation.views.swipe._emit_telemetry_thread`` remains
   patchable.
 """
+import contextlib
+import copy
 import hashlib
 import logging
 
@@ -107,6 +109,39 @@ def _recent_actions(session, window):
 
 _V2_FORCED_REFRESH_ATTEMPTS = 3
 
+# Every AnalysisSession attribute the normal-swipe path may assign (directly in
+# handle_swipe_normal, or via session_pool.ensure_v2 / refresh_if_low). The save
+# writes only the members whose value actually changed (snapshot compare), so a
+# swipe that did not refresh the pool no longer rewrites pool_ids/pool_scores.
+# test_swipe_save_fields.py asserts by source scan that no assigned attribute is
+# missing from this tuple (a missed field would be silent data loss).
+_SWIPE_TRACKED_FIELDS = (
+    'preference_vector', 'current_round', 'exposed_ids', 'phase', 'like_vectors',
+    'convergence_history', 'previous_pref_vector', 'action_card_shown',
+    'pool_ids', 'pool_scores', 'current_pool_tier',
+    'original_filters', 'initial_batch',
+)
+
+
+def _snapshot_session_fields(session):
+    return {f: copy.deepcopy(getattr(session, f)) for f in _SWIPE_TRACKED_FIELDS}
+
+
+def _field_changed(before, after):
+    try:
+        return bool(before != after)
+    except (ValueError, TypeError):   # e.g. ndarray truthiness: assume changed (safe)
+        return True
+
+
+def _changed_session_fields(session, snapshot, force=()):
+    """update_fields for the swipe save: tracked fields that differ from the
+    snapshot taken under the row lock, plus any `force`d names."""
+    return [
+        f for f in _SWIPE_TRACKED_FIELDS
+        if f in force or _field_changed(snapshot[f], getattr(session, f))
+    ]
+
 
 def _v2_select_card(session, hydrated_lv, project, recent_actions):
     """taste_v2 card pick (replaces the phase-based legacy selection).
@@ -143,15 +178,18 @@ def _v2_select_card(session, hydrated_lv, project, recent_actions):
 
 # ── View body orchestration ───────────────────────────────────────────────────
 
-def handle_swipe_extend(request, profile, session, session_id, client_buffer_ids):
+def handle_swipe_extend(request, profile, session, session_id, client_buffer_ids,
+                        session_locked=False):
     """Handle the S3 extend-session short-circuit path of SwipeView.post.
 
-    Returns a Response directly.  Verbatim from the original view body.
+    Returns a Response directly.  `session_locked=True`: the caller already holds
+    the select_for_update row lock inside an open transaction and passes that row.
     """
-    with transaction.atomic():
-        session = AnalysisSession.objects.select_for_update().get(
-            session_id=session_id, user=profile
-        )
+    with (contextlib.nullcontext() if session_locked else transaction.atomic()):
+        if not session_locked:
+            session = AnalysisSession.objects.select_for_update().get(
+                session_id=session_id, user=profile
+            )
         if session.phase not in ('converged', 'completed'):
             residual_noop = len([
                 pid for pid in session.pool_ids
@@ -228,6 +266,7 @@ def handle_swipe_extend(request, profile, session, session_id, client_buffer_ids
 def handle_swipe_normal(
     request, profile, session, session_id,
     canonical_bld_id, action, idempotency_key, client_buffer_ids,
+    session_locked=False,
 ):
     """Handle the normal swipe path of SwipeView.post.
 
@@ -236,6 +275,11 @@ def handle_swipe_normal(
     the post-transaction prefetch + thread spawning with local patch targets
     (``apps.recommendation.views.swipe.threading.Thread`` and
     ``apps.recommendation.views.swipe._emit_telemetry_thread``).
+
+    `session_locked=True`: the view already holds the session row lock (one
+    select_for_update read inside its own transaction) and passes that row; this
+    function then neither opens a transaction nor re-reads the session. Lock order
+    is unchanged: Session -> Project.
     """
     import time as _time
     _t_start = _time.perf_counter()
@@ -262,11 +306,14 @@ def handle_swipe_normal(
             if not cur.fetchone():
                 return Response({'detail': 'building not found'}, status=status.HTTP_404_NOT_FOUND)
 
-    with transaction.atomic():
+    with (contextlib.nullcontext() if session_locked else transaction.atomic()):
         # Lock session row to prevent concurrent swipe corruption
-        session = AnalysisSession.objects.select_for_update().get(
-            session_id=session_id, user=profile
-        )
+        if not session_locked:
+            session = AnalysisSession.objects.select_for_update().get(
+                session_id=session_id, user=profile
+            )
+        # Values as read under the lock; the save below writes only what changed.
+        _session_snapshot = _snapshot_session_fields(session)
         _mark('lock_acquired')
         # Every session runs on the taste_v2 rule: upgrade marker-less (pre-deploy)
         # sessions lazily, under this row lock.
@@ -476,7 +523,7 @@ def handle_swipe_normal(
         # without auto-navigating.  The sentinel is never added to exposed_ids or
         # fetched from the buildings DB.
         #
-        # Action-card 'pass' (LEFT = keep exploring): select the next real card
+        # Action-card 'dislike' (LEFT = keep exploring): select the next real card
         # from the pool, as if convergence hadn't happened.  If pool is empty,
         # the view sets is_analysis_completed.
         #
@@ -520,19 +567,19 @@ def handle_swipe_normal(
         _mark('select_done')
 
         # Save session BEFORE prefetch so concurrent requests see updated exposed_ids.
-        # pool_ids/pool_scores/current_pool_tier included unconditionally to persist
-        # any in-place mutations from refresh_pool_if_low (A4 pool exhaustion guard).
-        _save_fields = [
-            'preference_vector', 'current_round', 'exposed_ids',
-            'phase', 'like_vectors', 'convergence_history', 'previous_pref_vector',
-            'pool_ids', 'pool_scores', 'current_pool_tier',
-            'action_card_shown',
-        ]
-        if _pool_refreshed_v2 or _v2_upgraded:
-            _save_fields.append('original_filters')   # off_tag flag / v2 marker
+        # Only fields that changed under the lock are written (value compare against
+        # the snapshot); pool_* / original_filters / initial_batch are additionally
+        # forced when the pool was refreshed or the v2 upgrade ran, so the old
+        # "persist refresh_if_low / ensure_v2 mutations" guarantee is kept even if
+        # the compare were ever fooled.
+        _force = set()
+        if _pool_refreshed_v2:
+            _force.update(('pool_ids', 'pool_scores', 'current_pool_tier', 'original_filters'))
         if _v2_upgraded:
-            _save_fields.append('initial_batch')      # cleared by the lazy upgrade
-        session.save(update_fields=_save_fields)
+            _force.update(('pool_scores', 'original_filters', 'initial_batch'))
+        _save_fields = _changed_session_fields(session, _session_snapshot, _force)
+        if _save_fields:
+            session.save(update_fields=_save_fields)
 
         # Save copies for prefetch calculation outside transaction.
         # saved_like_vectors is already hydrated (via _hydrated_lv computed above)

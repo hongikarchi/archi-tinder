@@ -73,3 +73,27 @@ test('excluding timeout resolves false and cleans up waiters', async () => {
   assert.equal(s.waiterCount, 0)
   assert.equal(s.pending, 3)
 })
+
+test('timeoutMs: null waits past the default cap until the counter drains', async () => {
+  const s = createSwipeSettler({ timeoutMs: 10 })
+  s.increment()
+  let done = null
+  const p = s.wait({ timeoutMs: null }).then(v => { done = v })
+  await new Promise(r => setTimeout(r, 30))
+  assert.equal(done, null)
+  s.decrement()
+  await p
+  assert.equal(done, true)
+  assert.equal(s.waiterCount, 0)
+})
+
+test('failures counts only failed releases; waiters still resolve', async () => {
+  const s = createSwipeSettler({ timeoutMs: 5000 })
+  s.increment(); s.increment()
+  const p = s.wait()
+  s.decrement()
+  assert.equal(s.failures, 0)
+  s.decrement({ failed: true })
+  assert.equal(await p, true)
+  assert.equal(s.failures, 1)
+})

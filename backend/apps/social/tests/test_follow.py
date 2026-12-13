@@ -357,7 +357,7 @@ class TestServices:
         for rel in ('social/services.py', 'social/views_follow.py', 'social/permissions.py',
                     'messaging/services.py', 'messaging/views.py', 'messaging/permissions.py',
                     'messaging/serializers.py'):
-            for line in (apps_dir / rel).read_text().splitlines():
+            for line in (apps_dir / rel).read_text(encoding='utf-8').splitlines():
                 code = line.split('#')[0]
                 if re.search(r'\b\w+\.is_guest\b(?!`)', code) and '`' not in code:
                     hits.append((rel, code.strip()))

@@ -21,7 +21,6 @@ interface MainLayoutProps {
   isSessionCompleted?: boolean
   isSwipeLoading?: boolean
   isResultLoading?: boolean
-  swipePending?: boolean
   keepExploringChosen?: boolean
   // TODO(ts): tighten handler signatures once SwipePage is typed
   onSwipe?: (...args: any[]) => void
@@ -35,7 +34,7 @@ interface MainLayoutProps {
 export default function MainLayout({
   userId, onLogout,
   activeProject, activeProjectId,
-  currentCard, cardResetToken, sessionProgress, isSessionCompleted, isSwipeLoading, isResultLoading, swipePending,
+  currentCard, cardResetToken, sessionProgress, isSessionCompleted, isSwipeLoading, isResultLoading,
   keepExploringChosen,
   onSwipe, onViewResults, onExtendSession,
   onExitToNewProject, onExitToHome,
@@ -80,7 +79,6 @@ export default function MainLayout({
           isCompleted={isSessionCompleted}
           isLoading={isSwipeLoading}
           isResultLoading={isResultLoading}
-          swipePending={swipePending}
           keepExploringChosen={keepExploringChosen}
           projectName={activeProject?.projectName}
           onSwipe={onSwipe}

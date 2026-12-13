@@ -3,8 +3,8 @@
  * FRONT-FLOW-1: relocated from SwipePage (Taste) to DiscoveryPage — shown once,
  * on first Discovery entry for newly registered accounts (flag set in
  * LoginPage's register-success path, owned end-to-end by DiscoveryPage).
- * Copy now Discovery-semantic (left = pass, right = like) and fully via i18n.
- * Colors: left/pass = neutral (var(--color-text-muted), non-destructive in
+ * Copy now Discovery-semantic (left = dislike, right = like) and fully via i18n.
+ * Colors: left/dislike = neutral (var(--color-text-muted), non-destructive in
  * Discovery), right/like = var(--accent-1). Backdrop uses var(--color-scrim)
  * (canvas design port, 2026-08-29 — matches overlay-tutorial.html's
  * rgba(0,0,0,0.65)); the white-on-scrim TEXT stays literal

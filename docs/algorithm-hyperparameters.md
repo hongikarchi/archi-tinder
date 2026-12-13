@@ -3,7 +3,7 @@
 <!-- GENERATED FILE — DO NOT EDIT. Source: backend/config/settings.py RECOMMENDATION dict. -->
 <!-- Regenerate: python tools/gen-hyperparams.py   (CI fails if this file is stale) -->
 
-Generated from `backend/config/settings.py` `RECOMMENDATION` — **96 parameters**.
+Generated from `backend/config/settings.py` `RECOMMENDATION` — **102 parameters**.
 Values here are what production runs with (environment overrides are marked `env`).
 The *meaning* column is the inline comment on each key in `settings.py`; to document a
 parameter, comment it there. Design intent and phase semantics: `docs/algorithm.md`.
@@ -134,6 +134,10 @@ parameter, comment it there. Design intent and phase semantics: `docs/algorithm.
 | `discovery_local_sim_radius` | 0.55 | float | cosine SIM to nearest centroid to count as local/취향 |
 | `discovery_centroid_cache_ttl` | 21600 | int | 6h — app-session fixed |
 | `discovery_promote_threshold` | 10 | int | Discovery likes that unlock the promote-to-taste (analysis) CTA |
+| `discovery_promote_prefetch_enabled` | True | bool | precompute the promote taste-seeded pool in a background thread once the draft reaches the promote threshold |
+| `discovery_promote_prefetch_ttl_seconds` | 600 | int | how long a prefetched pool stays reusable (exact-key match only) |
+| `discovery_promote_prefetch_wait_seconds` | 12 | int | max time promote waits for an in-flight prefetch of the same key before computing itself; wait + cold compute should fit the 30 s client timeout |
+| `discovery_promote_prefetch_max_concurrent` | 2 | int | prefetch computations running at once per process; further requests are skipped (promote then computes itself) |
 | `discovery_like_hard_cap` | 50 | int | Discovery draft hard stop: block likes beyond 50; client redirects to Taste |
 | `discovery_recent_boards_cap` | 10 | int | DISCOVERY-PERF-1: scope tier/exclude/dislike/centroid to most-recent N boards (tunable). Older boards' liked/disliked/saved buildings may re-appear in Discovery — intended behaviour. |
 | `discovery_tablesample_pct` | 2.0 | float | DISCOVERY candidate fetch: TABLESAMPLE SYSTEM percentage — block-level random sample that avoids a full seq scan of the large canonical_v2_buildings table (VECTOR(384) + JSONB rows). ~2% of ~39k ≈ 780 sampled, ample for the 120-cap FPS. |
@@ -172,6 +176,8 @@ parameter, comment it there. Design intent and phase semantics: `docs/algorithm.
 | `report_fact_relaxed_min_ratio` | 1.2 | float | Tier 2: min smoothed like-rate ratio for a LIKE fact (dislike uses 1/ratio) |
 | `report_fact_composition_min_with` | 2 | int | Tier 3: min liked buildings sharing a feature value |
 | `report_fact_max_composition` | 2 | int | Tier 3: cap on composition facts per report |
+| `report_like_recheck_max_s` | 3.0 | float | T1-c-1: report/generate accepts `client_liked_count`; if the server's distinct liked count is lower, re-read the board's liked ids for up to this many seconds (late swipe writes) before generating anyway. Only the request holding the per-project generation lock waits; concurrent duplicates skip it. |
+| `report_like_recheck_interval_s` | 0.5 | float | sleep between those re-reads (seconds) |
 
 ## Persona axis scores
 

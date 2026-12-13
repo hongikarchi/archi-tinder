@@ -560,7 +560,7 @@ export function ReportSkeleton({ label }: { label?: string }) {
  *   onLogout  () => void
  *   onBack    () => void   - top-left back button + "뒤로가기" in the state screens
  *   backLabel string|undefined - label for the back button on the ready page
- *   onRetry   () => void   - generation-failure "다시 시도"
+ *   onRetry   () => void   - refresh icon on the generation-failure / load-failure cards
  *   onProfile () => void   - unavailable-board "프로필로 가기"
  *   makingLabelKey string  - i18n key for the 'making' status line (default persona.loadingMake)
  */
@@ -589,9 +589,9 @@ export default function PersonaReportPage({ state = 'ready', onLogout, onBack, b
           neutral
           icon={<IconRefresh size={22} />}
           title={t(state === 'loadFail' ? 'persona.loadFailTitle' : 'persona.genFailTitle')}
-          body={t('persona.genFailBody')}
-          actionLabel={t('board.retry')}
-          onAction={onRetry}
+          onIconAction={onRetry}
+          iconLabel={t('results.retry')}
+          hint={t('results.retryHint')}
           secondaryLabel={t('board.back')}
           onSecondary={onBack}
         />

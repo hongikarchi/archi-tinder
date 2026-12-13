@@ -61,6 +61,20 @@ export async function getSessionState(sessionId, currentHint = null) {
   }
 }
 
+// The results screen waits for in-flight swipes with no cap of its own, so this
+// request must always end. callApi's abort timer stops at the response headers
+// (the body read is unbounded); this bounds the whole call, including a token
+// refresh + retry. Surfaces as a network-class error, like the fetch timeout.
+const SWIPE_DEADLINE_MS = 45000
+
+function withDeadline<T>(request: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(Object.assign(new Error('Swipe request timed out'), { name: 'AbortError' })), ms)
+  })
+  return Promise.race([request, deadline]).finally(() => clearTimeout(timer))
+}
+
 /**
  * Record a swipe action -> receive next_image.
  * client_buffer_ids is an array of canonical_bld_ids the frontend has
@@ -69,13 +83,13 @@ export async function getSessionState(sessionId, currentHint = null) {
  * shown twice.
  */
 export async function recordSwipe({ session_id, image_id, action, client_buffer_ids = [], extend = false }) {
-  const result = await callApi('POST', `/analysis/sessions/${session_id}/swipes/`, {
+  const result = await withDeadline(callApi('POST', `/analysis/sessions/${session_id}/swipes/`, {
     canonical_bld_id:  image_id,
     action,
     idempotency_key:   `swp_${session_id}_${image_id}`,
     client_buffer_ids: client_buffer_ids,
     ...(extend ? { extend: true } : {}),
-  })
+  }), SWIPE_DEADLINE_MS)
   return {
     ...result,
     next_image:       normalizeCard(result.next_image),

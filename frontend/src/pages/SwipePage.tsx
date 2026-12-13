@@ -233,7 +233,7 @@ function DismissConfirmPopup({ onConfirm, onCancel }) {
 
 /* ── SwipePage ───────────────────────────────────────────────────────────── */
 export default function SwipePage({
-  currentCard, cardResetToken = 0, progress, isCompleted, isLoading, isResultLoading = false, swipePending = 0,
+  currentCard, cardResetToken = 0, progress, isCompleted, isLoading, isResultLoading = false,
   keepExploringChosen = false,
   onSwipe, onViewResults, onExtendSession, // eslint-disable-line @typescript-eslint/no-unused-vars
   onExitToNewProject, onExitToHome,
@@ -401,7 +401,7 @@ export default function SwipePage({
           <div style={{ width: CARD_WIDTH, display: 'flex', flexDirection: 'column', gap: 12 }}>
             <FinishReportButton
               onClick={onViewResults}
-              disabled={isResultLoading || swipePending > 0}
+              disabled={isResultLoading}
               loading={isResultLoading}
             />
             <p style={{
@@ -492,7 +492,7 @@ export default function SwipePage({
         {isAt100 && (
           <FinishReportButton
             onClick={onViewResults}
-            disabled={isResultLoading || swipePending > 0}
+            disabled={isResultLoading}
             loading={isResultLoading}
           />
         )}

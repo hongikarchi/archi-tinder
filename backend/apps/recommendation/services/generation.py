@@ -43,28 +43,40 @@ def _extract_lang_block(raw, lang_key):
     return {field: block.get(field, '') for field in _REPORT_TEXT_FIELDS}
 
 
-def _fetch_taste_rows(building_ids):
+def _fetch_taste_rows(building_ids, embedding_ids=None):
     """Fetch the taste-axis attributes of `building_ids` (publishable-gated) in
-    one query on the buildings connection. Returns a list of row dicts."""
+    one query on the buildings connection. Returns a list of row dicts.
+
+    `embedding_ids` (optional, subset of building_ids): additionally return
+    `embedding_text` (embedding::text) for just those ids (NULL for the rest),
+    so the report path can feed compute_axis_scores without a second query.
+    """
     from apps.recommendation import services as _svc  # noqa: PLC0415
 
     if not building_ids:
         return []
     placeholders = ','.join(['%s'] * len(building_ids))
+    params = list(building_ids)
+    emb_select = ''
+    embedding_ids = list(embedding_ids or [])
+    if embedding_ids:
+        emb_select = ', CASE WHEN canonical_bld_id = ANY(%s) THEN embedding::text END AS embedding_text'
+        params = [embedding_ids] + params
     with _svc.connection.cursor() as cur:
         cur.execute(
             f'SELECT canonical_bld_id, program, style, atmosphere, color_tone,'
             f' material_visual, typology_primary, typology_tags, architectural_elements,'
             f' project_year, location_country, architect_names, architects_text,'
-            f' visual_description'
+            f' visual_description{emb_select}'
             f' FROM canonical_v2_buildings'
             f' WHERE canonical_bld_id IN ({placeholders}) AND is_publishable = true',
-            list(building_ids),
+            params,
         )
         return _svc._dictfetchall(cur)
 
 
-def generate_persona_report(liked_building_ids, disliked_building_ids=None, language='ko'):
+def generate_persona_report(liked_building_ids, disliked_building_ids=None, language='ko',
+                            embedding_sink=None):
     """
     Generate an architect persona report from liked (+ optionally disliked)
     canonical_bld_ids. BACK-LLM-5: taste text is grounded in deterministic
@@ -113,10 +125,21 @@ def generate_persona_report(liked_building_ids, disliked_building_ids=None, lang
     # Fetch attributes of liked+disliked buildings (publishable-gated) in one
     # query -- taste_facts needs BOTH sides to compute shown-set ratios.
     all_ids = list(dict.fromkeys(liked_building_ids + disliked_building_ids))
-    rows = _fetch_taste_rows(all_ids)
+    rows = _fetch_taste_rows(
+        all_ids, embedding_ids=liked_building_ids if embedding_sink is not None else None,
+    )
 
     if not rows:
         return None
+
+    if embedding_sink is not None:
+        # Hand the liked buildings' embeddings (same ids, same publishable gate
+        # as compute_axis_scores' own query) to the caller; keep them out of the
+        # taste rows.
+        for r in rows:
+            emb = r.pop('embedding_text', None)
+            if emb is not None and r.get('canonical_bld_id'):
+                embedding_sink[r['canonical_bld_id']] = emb
 
     rows_by_id = {r['canonical_bld_id']: r for r in rows if r.get('canonical_bld_id')}
 
