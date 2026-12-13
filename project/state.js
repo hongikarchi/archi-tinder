@@ -23,11 +23,18 @@
 window.PROJECT_STATE = {
   meta: {
     name: 'ArchiTinder — Make Web',
-    updatedAt: '2026-11-28 08:23 KST',
-    head: '68a5c31',
-    branch: 'pr511',
+    updatedAt: '2026-12-13 13:14 KST',
+    head: '3a3c123',
+    branch: 'feature/algo-cardpass-refine',
   },
   done: [
+    {
+      id: 'PR #513',
+      title: 'feat(admin): open admin gate on local DEBUG server',
+      completedAt: '2026-11-28',
+      prs: [513],
+      note: '',
+    },
     {
       id: 'PR #512',
       title: 'security(social): throttle GET follow status (60/min per user)',
@@ -36,10 +43,24 @@ window.PROJECT_STATE = {
       note: '',
     },
     {
+      id: 'PR #511',
+      title: 'fix(messaging): /messages redirect when flag off; share profile follow-status read',
+      completedAt: '2026-11-28',
+      prs: [511],
+      note: '',
+    },
+    {
       id: 'PR #510',
       title: 'fix(messaging): per-user block seq; unread skips legacy system rows',
       completedAt: '2026-11-28',
       prs: [510],
+      note: '',
+    },
+    {
+      id: 'PR #507',
+      title: 'fix(design): PR1 mobile a11y tokens — contrast, 16px inputs, min caption size',
+      completedAt: '2026-11-28',
+      prs: [507],
       note: '',
     },
     {
@@ -63,33 +84,12 @@ window.PROJECT_STATE = {
       prs: [497],
       note: '',
     },
-    {
-      id: 'PR #496',
-      title: 'chore(SNS-CLEANUP-1): drop dead follow serializer + unused onOverlayChange, fix stale comments',
-      completedAt: '2026-11-21',
-      prs: [496],
-      note: '',
-    },
-    {
-      id: 'PR #495',
-      title: 'fix(SNS-NOTIF-ROUTE-1): refetch notification unread count on route change',
-      completedAt: '2026-11-21',
-      prs: [495],
-      note: '',
-    },
-    {
-      id: 'PR #494',
-      title: 'perf+ui(profile,discovery,board): faster profile/discovery load; report-style board, save modal, building & studio pages',
-      completedAt: '2026-11-21',
-      prs: [494],
-      note: '',
-    },
   ],
   now: [
     {
       id: '#perf(discovery): first entry ~9s — deci',
       title: 'perf(discovery): first entry ~9s — decide app start page (Taste vs Discovery)',
-      note: 'From team meeting 2026-11-22 (`docs/meetings/2026-11-22.md`, item 1).',
+      note: 'From team meeting 2026-11-22 (item 1).',
       issue: 508,
     },
   ],
@@ -104,9 +104,15 @@ window.PROJECT_STATE = {
     ],
     high: [
       {
+        id: 'CARD-PASS-1',
+        title: '카드 패스 속도·정확도 개선',
+        note: '탐색 → 검색 → 리포트 흐름과 이탈 경로의 속도, 정확도, 화면을 개선했다. 상세: docs/research/2026-12-12-card-pass-architecture.md',
+        issue: 515,
+      },
+      {
         id: '#perf(discovery): first entry ~9s — deci',
         title: 'perf(discovery): first entry ~9s — decide app start page (Taste vs Discovery)',
-        note: 'From team meeting 2026-11-22 (`docs/meetings/2026-11-22.md`, item 1).',
+        note: 'From team meeting 2026-11-22 (item 1).',
         issue: 508,
       },
       {
@@ -154,9 +160,33 @@ window.PROJECT_STATE = {
     ],
     medium: [
       {
+        id: 'CARD-PASS-4',
+        title: '배포 후 스와이프 속도 측정',
+        note: '로컬 서버 처리 중앙값 0.75초 (대부분 DB 왕복). 배포 후 운영의 SessionEvent timing_breakdown으로 p50/p95를 확인한다. 느린 쪽이 1초를 넘으면 후보 임베딩 선적재부터 검토.',
+        issue: 518,
+      },
+      {
+        id: 'CARD-PASS-3',
+        title: '저장 전 보드와 게스트 한도 결정',
+        note: '좋아요가 있는 저장 전 보드는 더 이상 자동 삭제되지 않는다. 게스트 보드 3개 한도에 포함되므로 (session_service.py) 유지할지 결정 필요. 관련: #389',
+        issue: 517,
+      },
+      {
+        id: 'CARD-PASS-2',
+        title: '카드 패스 남은 버그',
+        note: '안내 카드로 리포트에 갔다가 /swipe로 돌아오면 카드가 화면 밖에 남음 (SwipePage.tsx)',
+        issue: 516,
+      },
+      {
+        id: 'INFRA-PASEO-1',
+        title: 'Paseo 작업 공간 방식으로 세팅',
+        note: '이 PC에서 Paseo 방식으로 일하도록 프로젝트를 세팅합니다. 메인 폴더는 `develop`에 머무는 관제탑이 되고, 작업마다 Paseo 작업 공간(별도 폴더)과 탭이 생깁니다.',
+        issue: 514,
+      },
+      {
         id: '#feat(report): pre-set Korean building d',
         title: 'feat(report): pre-set Korean building data in DB for persona report',
-        note: 'From team meeting 2026-11-22 (`docs/meetings/2026-11-22.md`, item 2).',
+        note: 'From team meeting 2026-11-22 (item 2).',
         issue: 509,
       },
       {
@@ -579,6 +609,13 @@ window.PROJECT_STATE = {
   },
   prs: [
     {
+      number: 513,
+      title: 'feat(admin): open admin gate on local DEBUG server',
+      mergedAt: '2026-11-27T23:50:39Z',
+      mergedAtKST: '2026-11-28 08:50 KST',
+      sha: '3a3c123',
+    },
+    {
       number: 512,
       title: 'security(social): throttle GET follow status (60/min per user)',
       mergedAt: '2026-11-27T23:22:28Z',
@@ -586,11 +623,25 @@ window.PROJECT_STATE = {
       sha: '124f6a0',
     },
     {
+      number: 511,
+      title: 'fix(messaging): /messages redirect when flag off; share profile follow-status read',
+      mergedAt: '2026-11-27T23:24:04Z',
+      mergedAtKST: '2026-11-28 08:24 KST',
+      sha: '91000f9',
+    },
+    {
       number: 510,
       title: 'fix(messaging): per-user block seq; unread skips legacy system rows',
       mergedAt: '2026-11-27T23:22:55Z',
       mergedAtKST: '2026-11-28 08:22 KST',
       sha: '68a5c31',
+    },
+    {
+      number: 507,
+      title: 'fix(design): PR1 mobile a11y tokens — contrast, 16px inputs, min caption size',
+      mergedAt: '2026-11-27T23:24:09Z',
+      mergedAtKST: '2026-11-28 08:24 KST',
+      sha: 'ccf95cf',
     },
     {
       number: 505,
@@ -612,27 +663,6 @@ window.PROJECT_STATE = {
       mergedAt: '2026-11-20T16:29:19Z',
       mergedAtKST: '2026-11-21 01:29 KST',
       sha: 'f755a7b',
-    },
-    {
-      number: 496,
-      title: 'chore(SNS-CLEANUP-1): drop dead follow serializer + unused onOverlayChange, fix stale comments',
-      mergedAt: '2026-11-20T16:29:00Z',
-      mergedAtKST: '2026-11-21 01:29 KST',
-      sha: 'de8c615',
-    },
-    {
-      number: 495,
-      title: 'fix(SNS-NOTIF-ROUTE-1): refetch notification unread count on route change',
-      mergedAt: '2026-11-20T16:28:41Z',
-      mergedAtKST: '2026-11-21 01:28 KST',
-      sha: '6a5ef4f',
-    },
-    {
-      number: 494,
-      title: 'perf+ui(profile,discovery,board): faster profile/discovery load; report-style board, save modal, building & studio pages',
-      mergedAt: '2026-11-20T16:41:02Z',
-      mergedAtKST: '2026-11-21 01:41 KST',
-      sha: '872a2e0',
     },
   ],
   agents: [
@@ -795,6 +825,10 @@ window.PROJECT_STATE = {
       role: '워크플로 스킬 흡수 플랜',
     },
     {
+      path: '.claude/plans/design-review.md',
+      role: '',
+    },
+    {
       path: '.claude/plans/persona-report-redesign.md',
       role: '',
     },
@@ -901,6 +935,10 @@ window.PROJECT_STATE = {
     {
       path: 'Makefile',
       role: '빌드 태스크 설정',
+    },
+    {
+      path: 'PRODUCT.md',
+      role: '',
     },
     {
       path: 'README.md',
@@ -1867,6 +1905,10 @@ window.PROJECT_STATE = {
       role: '',
     },
     {
+      path: 'backend/apps/recommendation/services/promote_prefetch.py',
+      role: '',
+    },
+    {
       path: 'backend/apps/recommendation/services/rerank.py',
       role: 'Gemini 셋와이즈 리랭크',
     },
@@ -1999,11 +2041,19 @@ window.PROJECT_STATE = {
       role: '',
     },
     {
+      path: 'backend/apps/recommendation/tests/test_promote_prefetch.py',
+      role: '',
+    },
+    {
       path: 'backend/apps/recommendation/tests/test_report_cache.py',
       role: '',
     },
     {
       path: 'backend/apps/recommendation/tests/test_report_image_parallel.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/recommendation/tests/test_report_like_recheck.py',
       role: '',
     },
     {
@@ -2028,6 +2078,10 @@ window.PROJECT_STATE = {
     },
     {
       path: 'backend/apps/recommendation/tests/test_session_metrics_report.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/recommendation/tests/test_swipe_save_fields.py',
       role: '',
     },
     {
@@ -2427,6 +2481,10 @@ window.PROJECT_STATE = {
       role: 'DPP 오버페치 테스트',
     },
     {
+      path: 'backend/tests/test_embedding_binary_and_pool_swr.py',
+      role: '',
+    },
+    {
       path: 'backend/tests/test_engine_filter_hard_constraint.py',
       role: '엔진 하드 제약 필터 테스트',
     },
@@ -2564,6 +2622,10 @@ window.PROJECT_STATE = {
     },
     {
       path: 'backend/tests/test_swipe_perf.py',
+      role: '',
+    },
+    {
+      path: 'backend/tests/test_swipe_roundtrips.py',
       role: '',
     },
     {
@@ -2733,6 +2795,10 @@ window.PROJECT_STATE = {
     {
       path: 'docs/research/2026-05-31-swipe-discovery-review.md',
       role: '스와이프 디스커버리 리뷰 기록 (2026-05-31, 전부 반영됨)',
+    },
+    {
+      path: 'docs/research/2026-12-12-card-pass-architecture.md',
+      role: '',
     },
     {
       path: 'docs/research/full-codebase-audit-2026-07-17.md',
@@ -3303,14 +3369,6 @@ window.PROJECT_STATE = {
       role: '',
     },
     {
-      path: 'frontend/src/components/messaging/FollowCta.tsx',
-      role: '',
-    },
-    {
-      path: 'frontend/src/components/messaging/FollowCta.tsx',
-      role: '',
-    },
-    {
       path: 'frontend/src/components/messaging/InboxView.tsx',
       role: '',
     },
@@ -3320,14 +3378,6 @@ window.PROJECT_STATE = {
     },
     {
       path: 'frontend/src/components/messaging/ReportDialog.tsx',
-      role: '',
-    },
-    {
-      path: 'frontend/src/components/messaging/UserActionsMenu.tsx',
-      role: '',
-    },
-    {
-      path: 'frontend/src/components/messaging/UserActionsMenu.tsx',
       role: '',
     },
     {
@@ -3939,6 +3989,14 @@ window.PROJECT_STATE = {
       role: '',
     },
     {
+      path: 'frontend/src/utils/discardableBoard.test.mjs',
+      role: '',
+    },
+    {
+      path: 'frontend/src/utils/discardableBoard.ts',
+      role: '',
+    },
+    {
       path: 'frontend/src/utils/discoveryGuard.ts',
       role: '',
     },
@@ -4035,6 +4093,14 @@ window.PROJECT_STATE = {
       role: '',
     },
     {
+      path: 'frontend/src/utils/settleWait.test.mjs',
+      role: '',
+    },
+    {
+      path: 'frontend/src/utils/settleWait.ts',
+      role: '',
+    },
+    {
       path: 'frontend/src/utils/shareBoard.ts',
       role: '',
     },
@@ -4121,14 +4187,6 @@ window.PROJECT_STATE = {
     {
       path: 'project/mermaid.min.js',
       role: 'Mermaid 다이어그램 번들',
-    },
-    {
-      path: 'project/state.js',
-      role: '대시보드 상태 데이터',
-    },
-    {
-      path: 'project/state.js',
-      role: '대시보드 상태 데이터',
     },
     {
       path: 'project/state.js',
@@ -4241,6 +4299,10 @@ window.PROJECT_STATE = {
     {
       path: 'web-testing/dashboard/style.css',
       role: '테스트 대시보드 스타일',
+    },
+    {
+      path: 'web-testing/design_scan.py',
+      role: '',
     },
     {
       path: 'web-testing/flow_capture.py',
