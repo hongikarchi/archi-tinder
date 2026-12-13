@@ -33,6 +33,7 @@ import { reportJobs } from './hooks/useReportJobs.ts'
 import { shouldRegenerateAfterSession, shouldFetchBoardBeforeReport, isReportKnownFresh, pickServerBoardName, countDistinctLikedCards, regenClientLikedCount } from './utils/reportStale.ts'
 import { createSwipeSettler } from './utils/swipeSettle.ts'
 import { createSettleWait } from './utils/settleWait.ts'
+import { createBoardDiscarder } from './utils/discardableBoard.ts'
 import { ONBOARDING_FLAG_KEY } from './utils/onboardingFlag.ts'
 
 // ADMIN-DBCHECK-1 / ADMIN-DASH-1: operator pages under /admin/* — lazy so they
@@ -83,6 +84,10 @@ export default function App() {
   // ResultsPage so both see one state and "save now" releases both.
   const [settleWait] = useState(() => createSettleWait(swipeSettlerRef.current))
   const awaitSwipesSettled = () => settleWait.start()
+  const [discardBoard] = useState(() => createBoardDiscarder({
+    getBoard: id => api.getProject(id, { throwOnError: true }),
+    deleteBoard: id => api.deleteProject(id),
+  }))
   // The liked card whose POST has not committed yet (swipes are serialized).
   const pendingLikeRef = useRef(null)
   const getPendingLikeCards = () => (pendingLikeRef.current ? [pendingLikeRef.current] : [])
@@ -227,7 +232,7 @@ export default function App() {
   }, [swipeError])
 
   // Re-entry check (Decision B): on each visit to /search, scan temp projects:
-  //   - is_temp + no finalReport  → auto-delete (stale incomplete session)
+  //   - is_temp + no finalReport  → auto-delete, only if truly empty (no likes)
   //   - is_temp + has finalReport → surface banner so user can save or discard
   // projects is read from the closure at navigation time (intentional snapshot).
   useEffect(() => {
@@ -235,13 +240,7 @@ export default function App() {
     if (!userId) return
 
     const tempWithReport = projects.find(p => p.isTemp && p.finalReport && p.backendId)
-    const tempWithoutReport = projects.filter(p => p.isTemp && !p.finalReport && p.backendId)
-
-    if (tempWithoutReport.length > 0) {
-      const toDeleteIds = new Set(tempWithoutReport.map(p => p.id))
-      tempWithoutReport.forEach(p => api.deleteProject(p.backendId).catch(() => {}))
-      setProjects(prev => prev.filter(p => !toDeleteIds.has(p.id)))
-    }
+    projects.filter(p => p.isTemp && !p.finalReport).forEach(discardIfAbandoned)
 
     setTempCompletedProject(
       tempWithReport
@@ -259,15 +258,18 @@ export default function App() {
 
   // Persist current card id to localStorage per active project so refresh can
   // restore the exact card the user was looking at (not just the backend's last
-  // next_image). Cleared when currentCard becomes null or session completes.
+  // next_image). Cleared when currentCard becomes null or session completes —
+  // not on mount, where the restore effect below has yet to read it.
+  const hadCardRef = useRef(false)
   useEffect(() => {
     if (!userId || !activeProjectId) return
     const key = `archithon_currentCard_${userId}_${activeProjectId}`
     if (currentCard?.image_id && currentCard.image_id !== '__action_card__') {
       localStorage.setItem(key, currentCard.image_id)
-    } else if (!currentCard) {
+    } else if (currentCard || hadCardRef.current) { // action card, or card gone
       localStorage.removeItem(key)
     }
+    hadCardRef.current = !!currentCard
   }, [currentCard, userId, activeProjectId])
 
   const activeProject = projects.find(p => p.id === activeProjectId) || null
@@ -1165,6 +1167,20 @@ export default function App() {
   }
   // ────────────────────────────────────────────────────────────────────────────
 
+  // Drop a left-behind board only if it is truly empty (utils/discardableBoard).
+  // Runs in the background; never delays navigation.
+  async function discardIfAbandoned(project) {
+    // Pending likes are read before the first await: a like still saving counts.
+    if (!await discardBoard(project, getPendingLikeCards().length)) return
+    setProjects(prev => prev.filter(p => p.backendId !== project.backendId))
+  }
+
+  function exitSwipe(path) {
+    discardIfAbandoned(activeProject)
+    setActiveProjectId(null)
+    navigate(path)
+  }
+
   const sharedLayoutProps = {
     userId,
     onLogout: handleLogout,
@@ -1180,20 +1196,8 @@ export default function App() {
     onExtendSession: handleExtendSession,
     onViewResults: () => { goToResults(activeProject) },
     cardResetToken,
-    onExitToNewProject: () => {
-      const hasLikes = (activeProject?.likedBuildings?.length ?? 0) > 0
-      const backendId = activeProject?.backendId
-      if (!hasLikes && backendId) api.deleteProject(backendId).catch(() => {})
-      setActiveProjectId(null)
-      navigate('/search')
-    },
-    onExitToHome: () => {
-      const hasLikes = (activeProject?.likedBuildings?.length ?? 0) > 0
-      const backendId = activeProject?.backendId
-      if (!hasLikes && backendId) api.deleteProject(backendId).catch(() => {})
-      setActiveProjectId(null)
-      navigate('/discovery')
-    },
+    onExitToNewProject: () => exitSwipe('/search'),
+    onExitToHome: () => exitSwipe('/discovery'),
     nextCard: prefetchCard,
   }
 

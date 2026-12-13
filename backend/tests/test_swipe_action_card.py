@@ -597,3 +597,130 @@ def test_progress_action_card_shown_flag_in_response(
         "progress['action_card_shown'] must be True after the first converged swipe "
         "emits the action card"
     )
+
+
+# ---------------------------------------------------------------------------
+# Reload (GET state) of a converged session honors the `current` card hint
+# ---------------------------------------------------------------------------
+
+def _converged_with_current_card(auth_client, session_id):
+    """Converge, pass the action card. Return the real card now on screen."""
+    _reach_analyzing(auth_client, session_id, start_idx=1)
+    with patch(f'{_ENGINE}.check_convergence', return_value=True):
+        _swipe(auth_client, session_id, 'B00005', 'like',
+               idempotency_key='converge_reload')
+    resp = _swipe(auth_client, session_id, _ACTION_CARD_ID, 'dislike')
+    return resp.json()['next_image']['canonical_bld_id']
+
+
+def _get_state(auth_client, session_id, current):
+    resp = auth_client.get(
+        f'/api/v1/analysis/sessions/{session_id}/state/', {'current': current})
+    assert resp.status_code == 200, resp.json()
+    return resp.json()
+
+
+def _exposed(session_id):
+    from apps.recommendation.models import AnalysisSession
+    return AnalysisSession.objects.get(session_id=session_id).exposed_ids
+
+
+@pytest.mark.django_db
+def test_converged_reload_honors_hint_without_growing_exposed(auth_client, user_profile):
+    _, session_id = _create_session(auth_client, user_profile)
+    patchers = _apply_patches()
+    try:
+        current = _converged_with_current_card(auth_client, session_id)
+        before = _exposed(session_id)
+        first = _get_state(auth_client, session_id, current)
+        second = _get_state(auth_client, session_id, current)
+    finally:
+        _stop_patches(patchers)
+
+    for data in (first, second):
+        assert data['next_image']['canonical_bld_id'] == current
+        assert data['is_analysis_completed'] is False
+        assert data['can_continue'] is True
+        ahead = [data['prefetch_image']['canonical_bld_id'],
+                 data['prefetch_image_2']['canonical_bld_id']]
+        assert len(set(ahead)) == 2
+        assert not set(ahead) & set(before)
+    assert _exposed(session_id) == before
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('hint', [
+    'B00001',   # exposed but already swiped
+    'B99999',   # unknown
+    'B00019',   # in the pool, never exposed
+    '',         # no hint
+])
+def test_converged_reload_invalid_hint_selects_new_card(auth_client, user_profile, hint):
+    _, session_id = _create_session(auth_client, user_profile)
+    patchers = _apply_patches()
+    try:
+        _converged_with_current_card(auth_client, session_id)
+        before = _exposed(session_id)
+        assert 'B00019' not in before
+        data = _get_state(auth_client, session_id, hint)
+    finally:
+        _stop_patches(patchers)
+
+    served = data['next_image']['canonical_bld_id']
+    assert served not in before
+    assert _exposed(session_id) == before + [served]
+
+
+@pytest.mark.django_db
+def test_converged_reload_unpublishable_hint_selects_new_card(auth_client, user_profile):
+    _, session_id = _create_session(auth_client, user_profile)
+    patchers = _apply_patches()
+    try:
+        current = _converged_with_current_card(auth_client, session_id)
+        before = _exposed(session_id)
+        with patch(f'{_ENGINE}.get_building_card',
+                   side_effect=lambda b: None if b == current else {'canonical_bld_id': b}):
+            data = _get_state(auth_client, session_id, current)
+    finally:
+        _stop_patches(patchers)
+
+    served = data['next_image']['canonical_bld_id']
+    assert served != current
+    assert _exposed(session_id) == before + [served]
+
+
+@pytest.mark.django_db
+def test_converged_reload_serves_hint_when_pool_is_fully_exposed(auth_client, user_profile):
+    from apps.recommendation.models import AnalysisSession
+
+    _, session_id = _create_session(auth_client, user_profile)
+    patchers = _apply_patches()
+    try:
+        current = _converged_with_current_card(auth_client, session_id)
+        session = AnalysisSession.objects.get(session_id=session_id)
+        session.pool_ids = list(session.exposed_ids)
+        session.save(update_fields=['pool_ids'])
+        data = _get_state(auth_client, session_id, current)
+    finally:
+        _stop_patches(patchers)
+
+    assert data['next_image']['canonical_bld_id'] == current
+    assert data['is_analysis_completed'] is False
+    assert data['can_continue'] is False
+    assert data['prefetch_image'] is None
+
+
+@pytest.mark.django_db
+def test_converged_reload_with_hint_still_emits_unshown_action_card(auth_client, user_profile):
+    from apps.recommendation.models import AnalysisSession
+
+    _, session_id = _create_session(auth_client, user_profile)
+    patchers = _apply_patches()
+    try:
+        current = _converged_with_current_card(auth_client, session_id)
+        AnalysisSession.objects.filter(session_id=session_id).update(action_card_shown=False)
+        data = _get_state(auth_client, session_id, current)
+    finally:
+        _stop_patches(patchers)
+
+    assert data['next_image']['canonical_bld_id'] == _ACTION_CARD_ID
