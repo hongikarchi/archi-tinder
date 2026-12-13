@@ -198,3 +198,67 @@ class TestComputeAxisScoresMath:
             assert result[axis]['confidence'] == pytest.approx(
                 min(5 / 5, 1) * max(0, 1 - result[axis]['iqr'])
             )
+
+
+# ── T2-1: embedding reuse path == query path ─────────────────────────────────
+
+class TestComputeAxisScoresEmbeddingReuse:
+
+    @pytest.mark.parametrize('values', [
+        [0.5], [0.5, -1.0, 2.0], [0.1, 0.4, -0.3, 0.9, 0.25, -0.8],
+    ])
+    def test_reuse_path_identical_to_query_path_and_skips_query(self, values):
+        rows = _rows_for(values)
+        ids = [r[0] for r in rows]
+
+        p1, p2, p3 = _patched(rows)
+        with p1, p2, p3:
+            queried = compute_axis_scores(ids)
+
+        conn = _connections_mock(_cursor_mock([]))
+        with patch('apps.recommendation.services.axis_scores._load_directions',
+                   return_value=FAKE_DIRECTIONS), \
+             patch('apps.recommendation.services.axis_scores.connections', conn), \
+             patch('apps.recommendation.services.axis_scores._parse_embedding_text',
+                   side_effect=_fake_parse):
+            reused = compute_axis_scores(ids, embeddings=dict(rows))
+
+        assert reused == queried
+        conn.__getitem__.assert_not_called()
+
+    def test_reuse_path_ignores_ids_not_requested(self):
+        rows = _rows_for([0.5, -0.5, 0.9])
+        ids = [rows[0][0], rows[1][0]]
+        p1, p2, p3 = _patched(rows[:2])
+        with p1, p2, p3:
+            queried = compute_axis_scores(ids)
+        with patch('apps.recommendation.services.axis_scores._load_directions',
+                   return_value=FAKE_DIRECTIONS), \
+             patch('apps.recommendation.services.axis_scores._parse_embedding_text',
+                   side_effect=_fake_parse):
+            reused = compute_axis_scores(ids, embeddings=dict(rows))
+        assert reused == queried
+
+
+class TestFetchTasteRowsEmbeddings:
+
+    def _run(self, embedding_ids):
+        from apps.recommendation.services import generation
+        cur = MagicMock()
+        svc = MagicMock()
+        svc.connection.cursor.return_value.__enter__.return_value = cur
+        svc._dictfetchall.return_value = []
+        with patch('apps.recommendation.services', svc):
+            generation._fetch_taste_rows(['B1', 'B2', 'D1'], embedding_ids=embedding_ids)
+        return cur.execute.call_args[0]
+
+    def test_with_embedding_ids_single_query_gated_and_parameterized(self):
+        sql, params = self._run(['B1', 'B2'])
+        assert 'embedding::text' in sql and 'is_publishable = true' in sql
+        assert '= ANY(%s)' in sql
+        assert params == [['B1', 'B2'], 'B1', 'B2', 'D1']
+
+    def test_without_embedding_ids_query_unchanged(self):
+        sql, params = self._run(None)
+        assert 'embedding' not in sql
+        assert params == ['B1', 'B2', 'D1']

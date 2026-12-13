@@ -3,6 +3,7 @@ import type { CSSProperties, PointerEvent, ReactNode } from 'react'
 import type { FinalReport, AxisScoresMap } from '../types/api.ts'
 import { useReportImageJob, reportImageJobs } from '../hooks/useReportImageJob.ts'
 import { useRegeneration } from '../hooks/useRegeneration.tsx'
+import { useReportRegenState } from '../hooks/useReportJobs.ts'
 import { useCardSize } from '../hooks/useCardSize.ts'
 import { useTranslation } from '../i18n/index.ts'
 import { localizeReport } from '../utils/reportText.ts'
@@ -13,6 +14,7 @@ import EmptyState from './EmptyState.tsx'
 import PageLogoHeader from './PageLogoHeader.tsx'
 import PageTopControls from './PageTopControls.tsx'
 import PageBackButton from './PageBackButton.tsx'
+import type { SettlePhase } from '../utils/settleWait.ts'
 import { ImageSlot } from './PersonaReportPage.tsx'
 import rp from './PersonaReportPage.module.css'
 import s from './ResultCards.module.css'
@@ -76,33 +78,56 @@ export function ResultsStage({ onLogout, onBack, children }: { onLogout?: () => 
 }
 
 /* ── State card ─────────────────────────────────────────────────────────── */
-function Bar({ w, h, mb }: { w: string; h: number; mb?: number }) {
-  return <div className={rp.bar} style={{ width: w, height: h, marginBottom: mb }} />
+function Bar({ w, h, mb, className }: { w: string; h: number; mb?: number; className?: string }) {
+  return <div className={className ? `${rp.bar} ${className}` : rp.bar} style={{ width: w, height: h, marginBottom: mb }} />
 }
 
 /**
- * kind 'loading'  - "리포트를 만드는 중이에요" skeleton
- *      'fail'     - report generation failed (title/body/retry)
+ * kind 'loading'  - "리포트를 만드는 중이에요" skeleton; `settlePhase` swaps the top
+ *                   block while the last swipes are still saving
+ *      'fail'     - report generation failed (title/body; the refresh icon retries)
  *      'empty'    - zero likes (persona fallback + hint + start exploring)
  * Neutral tone, no red (DESIGN.md §8.9).
  */
-export function ResultStateCard({ kind, onAction, actionLabel, title, body, hint }: {
+export function ResultStateCard({ kind, onAction, actionLabel, title, body, hint, settlePhase = 'idle', onKeepWaiting, onSaveNow, onRetry }: {
   kind: 'loading' | 'fail' | 'empty'
   onAction?: () => void
   actionLabel?: string
   title?: string
   body?: string
   hint?: string
+  settlePhase?: SettlePhase
+  onKeepWaiting?: () => void
+  onSaveNow?: () => void
+  onRetry?: () => void
 }) {
   const { t } = useTranslation()
   if (kind === 'loading') {
+    const done = settlePhase === 'done' || settlePhase === 'done_unsaved'
+    const slow = settlePhase === 'slow' || settlePhase === 'choices'
     return (
-      <div className={`${s.stateBox} ${s.skel}`} role="status" aria-live="polite">
-        <p className={rp.skelLabel} style={{ marginBottom: 22 }}>{t('persona.loadingMake')}</p>
+      <div className={`${s.stateBox} ${s.skel}${done ? ` ${s.skelDone}` : ''}`} role="status" aria-live="polite">
+        {done ? (
+          <p className={s.settleDone}>{t(settlePhase === 'done_unsaved' ? 'results.settleDoneUnsaved' : 'results.settleDone')}</p>
+        ) : (
+          <p className={rp.skelLabel} style={{ marginBottom: 22 }}>
+            {t(settlePhase === 'idle' ? 'persona.loadingMake' : 'results.settleComputing')}
+          </p>
+        )}
+        {slow && <p className={s.settleSlow}>{t('results.settleSlow')}</p>}
+        {settlePhase === 'choices' && (
+          <div className={s.choices}>
+            <p className={s.choiceNote}>{t('results.settleChoiceNote')}</p>
+            <div className={s.choiceActs}>
+              <button type="button" className={`${s.choiceBtn} ${s.choiceWait}`} onClick={onKeepWaiting}>{t('results.settleKeepWaiting')}</button>
+              <button type="button" className={`${s.choiceBtn} ${s.choiceSave}`} onClick={onSaveNow}>{t('results.settleSaveNow')}</button>
+            </div>
+          </div>
+        )}
         <Bar w="34%" h={10} mb={16} /><Bar w="62%" h={26} mb={16} /><Bar w="96%" h={13} mb={8} />
         <Bar w="90%" h={13} mb={8} /><Bar w="58%" h={13} mb={24} />
         <div className={s.skelTags}><Bar w="64px" h={22} /><Bar w="64px" h={22} /><Bar w="64px" h={22} /></div>
-        <Bar w="100%" h={150} />
+        <Bar w="100%" h={150} className={s.skelFill} />
       </div>
     )
   }
@@ -111,6 +136,8 @@ export function ResultStateCard({ kind, onAction, actionLabel, title, body, hint
       <EmptyState
         neutral
         icon={kind === 'fail' ? <IconRefresh /> : <IconSearch />}
+        onIconAction={onRetry}
+        iconLabel={t('results.retry')}
         title={title}
         body={body}
         hint={hint}
@@ -174,6 +201,8 @@ export default function ResultCards({ project, backendId, ctaLabel, onCta }: Res
   const imageData = imageJob.image || project?.reportImage || null
   const imageMime = imageJob.image ? imageJob.mime : project?.reportImageMime
   const regen = useRegeneration({ projectId: backendId, enabled: true, axisScores, withReport: false })
+  // The new report failed and `project` still holds the older one.
+  const reportRegen = useReportRegenState(backendId)
 
   // Auto-start for legacy / previously failed boards (job must be idle; never after error/done).
   useEffect(() => {
@@ -255,6 +284,11 @@ export default function ResultCards({ project, backendId, ctaLabel, onCta }: Res
 
   return (
     <>
+      {reportRegen.failed && (
+        <div className={s.oldLine} role="status">
+          <span className={s.oldText}>{t('results.oldReportNotice')}</span>
+        </div>
+      )}
       <div className={s.viewport}>
         <div
           ref={carRef}

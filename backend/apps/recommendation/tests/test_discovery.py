@@ -3,7 +3,7 @@ test_discovery.py — Discovery tab v3.2 endpoint coverage.
 
 Tests cover:
   - DiscoveryFeedView GET (cold Tier-1, warm Tier-2/3, buffer param, 401)
-  - DiscoveryFeedbackView POST (like, pass, draft_id in/out, validation errors, 401)
+  - DiscoveryFeedbackView POST (like, dislike, draft_id in/out, validation errors, 401)
   - DiscoveryPromoteView POST (by draft_id, most-recent fallback, 400 no likes)
   - BoardSurpriseView GET (cold, warm, 401)
   - compute_discovery_tier tier-boundary logic (project_count excludes drafts)
@@ -481,9 +481,9 @@ def test_feedback_without_draft_id_creates_new_draft(auth_client, user_profile):
     payload = resp.json()
     assert 'draft_id' in payload
     assert 'draft_like_count' in payload
-    assert 'draft_pass_count' in payload
+    assert 'draft_dislike_count' in payload
     assert payload['draft_like_count'] == 1
-    assert payload['draft_pass_count'] == 0
+    assert payload['draft_dislike_count'] == 0
 
     # A draft board must have been created
     draft_id = payload['draft_id']
@@ -566,8 +566,33 @@ def test_feedback_invalid_draft_id_creates_new_draft(auth_client, user_profile):
 
 
 @pytest.mark.django_db
-def test_feedback_pass_appends_to_draft(auth_client, user_profile):
-    """POST feedback pass → draft.disliked_ids gets the entry."""
+def test_feedback_dislike_appends_to_draft(auth_client, user_profile):
+    """POST feedback dislike → draft.disliked_ids gets the entry."""
+    with patch('apps.recommendation.views.discovery._dj_connections') as mock_conns:
+        mock_cursor = MagicMock()
+        mock_cursor.__enter__ = lambda s: s
+        mock_cursor.__exit__ = MagicMock(return_value=False)
+        mock_cursor.fetchone.return_value = (1,)
+        mock_conns.__getitem__.return_value.cursor.return_value = mock_cursor
+
+        resp = auth_client.post(
+            '/api/v1/discovery/feedback/',
+            {'canonical_bld_id': 'bld_000002', 'action': 'dislike'},
+            format='json',
+        )
+
+    assert resp.status_code == 200
+    payload = resp.json()
+    assert payload['draft_dislike_count'] == 1
+    assert 'draft_pass_count' not in payload
+
+    draft = Project.objects.get(project_id=payload['draft_id'], user=user_profile)
+    assert 'bld_000002' in draft.disliked_ids
+
+
+@pytest.mark.django_db
+def test_feedback_legacy_pass_alias_behaves_as_dislike(auth_client, user_profile):
+    """Deprecated 'pass' action is treated exactly as 'dislike'."""
     with patch('apps.recommendation.views.discovery._dj_connections') as mock_conns:
         mock_cursor = MagicMock()
         mock_cursor.__enter__ = lambda s: s
@@ -583,10 +608,9 @@ def test_feedback_pass_appends_to_draft(auth_client, user_profile):
 
     assert resp.status_code == 200
     payload = resp.json()
-    assert payload['draft_pass_count'] == 1
-
+    assert payload['draft_dislike_count'] == 1
     draft = Project.objects.get(project_id=payload['draft_id'], user=user_profile)
-    assert 'bld_000002' in draft.disliked_ids
+    assert draft.disliked_ids == ['bld_000002']
 
 
 @pytest.mark.django_db
@@ -635,6 +659,7 @@ def test_feedback_invalid_action(auth_client):
         format='json',
     )
     assert resp.status_code == 400
+    assert resp.json()['detail'] == 'action must be "like" or "dislike"'
 
 
 @pytest.mark.django_db
@@ -903,7 +928,7 @@ def test_feedback_disliked_ids_capped_at_200(auth_client, user_profile):
 
         resp = auth_client.post(
             '/api/v1/discovery/feedback/',
-            {'canonical_bld_id': 'bld_001000', 'action': 'pass', 'draft_id': draft_id_str},
+            {'canonical_bld_id': 'bld_001000', 'action': 'dislike', 'draft_id': draft_id_str},
             format='json',
         )
     assert resp.status_code == 200

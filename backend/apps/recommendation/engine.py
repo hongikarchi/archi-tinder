@@ -643,17 +643,51 @@ def _random_pool(target):
     now = _time.time()
     _cache = _random_pool_cache
     expired = (now - _cache['fetched_at']) > _RANDOM_POOL_TTL
-    if _cache['ids'] is None or expired:
-        with stage('random_pool_sql_refresh'):
-            with connection.cursor() as cur:
-                cur.execute(
-                    'SELECT canonical_bld_id FROM canonical_v2_buildings'
-                    ' WHERE is_publishable = true',
-                )
-                _cache['ids'] = [row[0] for row in cur.fetchall()]
-        _cache['fetched_at'] = now
+    if _cache['ids'] is None:
+        _refresh_random_pool_ids()          # nothing cached: synchronous
+    elif expired:
+        _refresh_random_pool_async()        # stale-while-revalidate
     all_ids = _cache['ids'] or []
     return random.sample(all_ids, min(target, len(all_ids))) if all_ids else []
+
+
+def _refresh_random_pool_ids():
+    """Fetch every publishable id and store it in the cache (blocking)."""
+    with stage('random_pool_sql_refresh'):
+        with connection.cursor() as cur:
+            cur.execute(
+                'SELECT canonical_bld_id FROM canonical_v2_buildings'
+                ' WHERE is_publishable = true',
+            )
+            ids = [row[0] for row in cur.fetchall()]
+    _random_pool_cache['ids'] = ids
+    _random_pool_cache['fetched_at'] = _time.time()
+
+
+_random_pool_refreshing = threading.Lock()   # held while a refresher runs
+
+
+def _refresh_random_pool_async():
+    """Start at most one background refresh; the caller keeps the stale list."""
+    if not _random_pool_refreshing.acquire(blocking=False):
+        return
+
+    def _run():
+        try:
+            _refresh_random_pool_ids()
+        except Exception as exc:
+            logger.warning('random pool background refresh failed (%s)', exc)
+        finally:
+            try:
+                _connections.close_all()
+            finally:
+                _random_pool_refreshing.release()
+
+    try:
+        threading.Thread(target=_run, name='random-pool-refresh', daemon=True).start()
+    except Exception as exc:
+        _random_pool_refreshing.release()
+        logger.warning('random pool refresher failed to start (%s)', exc)
 
 
 def clear_random_pool_cache():
@@ -813,6 +847,15 @@ def _fetch_rows_binary(sql, params):
             raw.close()
 
 
+def _parse_binary_embedding(raw):
+    """float4[] (binary fetch) or legacy vector text -> unit vector, or None."""
+    if raw is None:
+        return None
+    if isinstance(raw, str):
+        return _parse_embedding_text(raw)
+    return _finite_unit_vector(np.asarray(raw, dtype=np.float64))
+
+
 def create_taste_seeded_pool(v_initial, seed_ids, exclude_ids=None, target=None):
     """
     Promote-to-taste pool: pgvector HNSW neighbours of the Discovery preference
@@ -865,12 +908,15 @@ def create_taste_seeded_pool(v_initial, seed_ids, exclude_ids=None, target=None)
     # SQL) so their embeddings ride in the same round-trip as the HNSW neighbours.
     # A few spare candidates absorb collisions with the near picks (~3% each).
     random_cands = []
+    _t_random = 0.0
     if n_random > 0:
+        _t0 = _time.perf_counter()
         try:
             sample = _random_pool(2 * n_random + len(exclude_list))
         except Exception as exc:
             logger.warning('create_taste_seeded_pool: random slice failed (%s)', exc)
             sample = []
+        _t_random = _time.perf_counter() - _t0
         ex_set = set(exclude_list)
         random_cands = [b for b in dict.fromkeys(sample) if b not in ex_set][
             :n_random + n_random // 4 + 4]
@@ -898,8 +944,10 @@ def create_taste_seeded_pool(v_initial, seed_ids, exclude_ids=None, target=None)
         )
         params.extend([vec_str, random_cands])
 
+    _t_fetch = _time.perf_counter()
     with stage('taste_pool_hnsw_sql', target=target, k_fetch=k_fetch):
         rows = _fetch_rows_binary(sql, params)
+    _t_parse = _time.perf_counter()
 
     ids, rel, embs = [], [], []
     ids_set = set()
@@ -922,8 +970,15 @@ def create_taste_seeded_pool(v_initial, seed_ids, exclude_ids=None, target=None)
         # No usable neighbours (e.g. embeddings unparseable): let the caller fall back.
         raise RuntimeError('create_taste_seeded_pool: HNSW query returned no usable neighbours')
 
+    _t_mmr = _time.perf_counter()
     with stage('taste_pool_mmr', n_candidates=len(ids), n_pick=n_pick):
         near_picked = _mmr_downsample(rel, np.stack(embs), n_pick, penalty)
+    _t_end = _time.perf_counter()
+    logger.info(
+        'taste_pool_timing random_pool_ms=%.1f fetch_ms=%.1f parse_ms=%.1f mmr_ms=%.1f rows=%d',
+        _t_random * 1000, (_t_parse - _t_fetch) * 1000,
+        (_t_mmr - _t_parse) * 1000, (_t_end - _t_mmr) * 1000, len(rows),
+    )
 
     random_ids = []
     if n_random > 0:
@@ -1387,22 +1442,19 @@ def get_pool_embeddings(pool_ids):
         missing_ids = [bid for bid in pool_ids if bid not in _building_embedding_cache]
 
     if missing_ids:
-        placeholders = ','.join(['%s'] * len(missing_ids))
         with stage('embeddings_sql', n=len(missing_ids)):
-            with connection.cursor() as cur:
-                cur.execute(
-                    f'SELECT canonical_bld_id, embedding::text FROM canonical_v2_buildings'
-                    f' WHERE canonical_bld_id IN ({placeholders}) AND is_publishable = true',
-                    missing_ids,
-                )
-                rows = _dictfetchall(cur)
+            rows = _fetch_rows_binary(
+                'SELECT canonical_bld_id, embedding::real[] FROM canonical_v2_buildings'
+                ' WHERE canonical_bld_id = ANY(%s::text[]) AND is_publishable = true',
+                [list(missing_ids)],
+            )
 
         with stage('embeddings_parse_normalize', n=len(rows)):
             parsed = []
             for row in rows:
-                embedding = _parse_embedding_text(row['embedding'])
+                embedding = _parse_binary_embedding(row[1])
                 if embedding is not None:
-                    parsed.append((row['canonical_bld_id'], embedding))
+                    parsed.append((row[0], embedding))
 
             # Insert + FIFO eviction as one critical section: unlocked, two threads
             # could both compute `excess` and delete the same keys (KeyError).

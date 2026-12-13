@@ -3,12 +3,13 @@ import threading
 
 from django.conf import settings
 from django.core.cache import cache
+from django.db import transaction
 from django.utils import timezone
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from ..models import AnalysisSession, SwipeEvent
+from ..models import AnalysisSession
 from .. import engine, event_log
 from ..taste_start import swipe_rules
 from ._shared import _get_profile, _progress
@@ -154,12 +155,6 @@ class SwipeView(APIView):
         if not profile:
             return Response({'detail': 'Profile not found'}, status=drf_status.HTTP_404_NOT_FOUND)
 
-        session = AnalysisSession.objects.filter(session_id=session_id, user=profile).first()
-        if not session:
-            return Response({'detail': 'Session not found'}, status=drf_status.HTTP_404_NOT_FOUND)
-        if session.status == 'completed':
-            return Response({'detail': 'Session already completed'}, status=drf_status.HTTP_400_BAD_REQUEST)
-
         # Accept both 'canonical_bld_id' (new) and 'building_id' (legacy) for one
         # frontend rollout cycle. Treat both identically; pick whichever is set.
         canonical_bld_id = request.data.get('canonical_bld_id') or request.data.get('building_id')
@@ -180,40 +175,42 @@ class SwipeView(APIView):
 
         extend_requested = bool(request.data.get('extend', False))
 
-        if not extend_requested and not canonical_bld_id:
-            return Response({'detail': 'canonical_bld_id is required'}, status=drf_status.HTTP_400_BAD_REQUEST)
-        if not extend_requested and action not in ('like', 'dislike'):
-            return Response({'detail': 'action must be like or dislike'}, status=drf_status.HTTP_400_BAD_REQUEST)
+        # One locked session read serves ownership/404, status, validation and the
+        # swipe itself (previously: an unlocked read here + a second locked read in
+        # the service). Lock order is unchanged (Session -> Project). The response
+        # precedence is unchanged: 404 -> completed 400 -> validation 400.
+        with transaction.atomic():
+            try:
+                session = AnalysisSession.objects.select_for_update().get(
+                    session_id=session_id, user=profile
+                )
+            except AnalysisSession.DoesNotExist:
+                return Response({'detail': 'Session not found'}, status=drf_status.HTTP_404_NOT_FOUND)
+            if session.status == 'completed':
+                return Response({'detail': 'Session already completed'}, status=drf_status.HTTP_400_BAD_REQUEST)
 
-        # S3 extend-session short-circuit. Extend is NOT a real swipe and must not
-        # mutate like/ranking state (no SwipeEvent, no like_vectors, no round bump).
-        if extend_requested:
-            return handle_swipe_extend(request, profile, session, session_id, client_buffer_ids)
+            if not extend_requested and not canonical_bld_id:
+                return Response({'detail': 'canonical_bld_id is required'}, status=drf_status.HTTP_400_BAD_REQUEST)
+            if not extend_requested and action not in ('like', 'dislike'):
+                return Response({'detail': 'action must be like or dislike'}, status=drf_status.HTTP_400_BAD_REQUEST)
 
-        # Idempotency check -- if already processed, return full payload so FE state machine
-        # can read progress/next_image/is_analysis_completed without hitting undefined fields.
-        if idempotency_key and SwipeEvent.objects.filter(
-            idempotency_key=idempotency_key, session=session
-        ).exists():
-            logger.info('Duplicate swipe ignored: %s', idempotency_key)
-            return Response({
-                'accepted': True,
-                'session_status': session.status,
-                'progress': _progress(session),
-                'next_image': None,
-                'prefetch_image': None,
-                'prefetch_image_2': None,
-                'is_analysis_completed': session.status == 'completed',
-                'can_continue': False,
-                'confidence': None,
-                'detail': 'duplicate',
-            }, status=drf_status.HTTP_200_OK)
+            # S3 extend-session short-circuit. Extend is NOT a real swipe and must not
+            # mutate like/ranking state (no SwipeEvent, no like_vectors, no round bump).
+            if extend_requested:
+                return handle_swipe_extend(
+                    request, profile, session, session_id, client_buffer_ids,
+                    session_locked=True,
+                )
 
-        # NORMAL SWIPE PROCESSING
-        result = handle_swipe_normal(
-            request, profile, session, session_id,
-            canonical_bld_id, action, idempotency_key, client_buffer_ids,
-        )
+            # NORMAL SWIPE PROCESSING. Idempotency: no separate EXISTS pre-check; a
+            # duplicate (session, idempotency_key) hits the unique constraint inside
+            # the SwipeEvent savepoint, before any session/project write, and returns
+            # the same 'duplicate' payload.
+            result = handle_swipe_normal(
+                request, profile, session, session_id,
+                canonical_bld_id, action, idempotency_key, client_buffer_ids,
+                session_locked=True,
+            )
 
         # handle_swipe_normal returns a Response on error paths (duplicate race).
         if isinstance(result, Response):

@@ -15,6 +15,7 @@ import styles from './EmptyState.module.css'
  *
  * `neutral`: persona-report variant — icon in a surface-2 circle, `hint` line,
  * pill CTA and an optional text button (`secondaryLabel` + `onSecondary`).
+ * `onIconAction` + `iconLabel` turn that circle into a button (retry).
  */
 interface EmptyStateProps {
   icon?: ReactNode
@@ -27,18 +28,27 @@ interface EmptyStateProps {
   hint?: ReactNode
   secondaryLabel?: string
   onSecondary?: () => void
+  onIconAction?: () => void
+  iconLabel?: string
 }
 
 export default function EmptyState({
   icon, title, body, actionLabel, onAction, style,
-  neutral = false, hint, secondaryLabel, onSecondary,
+  neutral = false, hint, secondaryLabel, onSecondary, onIconAction, iconLabel,
 }: EmptyStateProps) {
   if (neutral) {
     // Neutral variant (persona report states, DESIGN.md §8.9): icon circle on
     // surface-2, pill CTA, optional hint + text button. No red.
     return (
       <div className={styles.neutral} style={style}>
-        {icon && <div className={styles.iconCircle} aria-hidden="true">{icon}</div>}
+        {icon && (onIconAction
+          ? (
+            <button type="button" className={`${styles.iconCircle} ${styles.iconButton}`} onClick={onIconAction} aria-label={iconLabel} title={iconLabel}>
+              {icon}
+            </button>
+          )
+          : <div className={styles.iconCircle} aria-hidden="true">{icon}</div>
+        )}
         {title && <h2 className={styles.title}>{title}</h2>}
         {body && <p className={styles.body}>{body}</p>}
         {hint && <p className={styles.hint}>{hint}</p>}

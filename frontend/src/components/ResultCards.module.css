@@ -244,5 +244,78 @@
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12); /* E5 */
   overflow: hidden;
 }
-.skel { padding: 28px 24px; }
+.skel { padding: 28px 24px; display: flex; flex-direction: column; }
+.skel > * { flex: none; }
+/* last block gives up height so the settle lines never push it out of the card */
+.skel > .skelFill { flex: 0 1 150px; min-height: 0; }
 .skelTags { display: flex; gap: 6px; margin-bottom: 24px; }
+
+/* ── Settle wait (last swipes still saving) ─────────────────────────────── */
+.settleSlow {
+  margin: -10px 0 16px;
+  font-size: var(--fs-caption);
+  line-height: 1.5;
+  color: var(--color-text-muted);
+}
+.choices { margin: 0 0 22px; }
+.choiceNote {
+  margin: 0 0 8px;
+  font-size: var(--fs-caption);
+  line-height: 1.5;
+  color: var(--color-text-muted);
+}
+.choiceActs { display: flex; gap: 8px; }
+.choiceBtn {
+  position: relative;
+  flex: 1;
+  height: 36px;
+  padding: 0 8px;
+  border-radius: var(--radius-md);
+  font-family: inherit;
+  font-size: var(--fs-caption);
+  white-space: nowrap;
+  cursor: pointer;
+}
+/* 44px hit area around the 36px visual */
+.choiceBtn::after { content: ''; position: absolute; left: 0; right: 0; top: -5px; bottom: -5px; }
+.choiceWait {
+  border: 1px solid var(--color-border-soft);
+  background: var(--color-bg);
+  color: var(--color-text-muted);
+  font-weight: var(--fw-medium);
+}
+.choiceSave {
+  border: 0;
+  background: var(--color-cta-neutral);
+  color: white;
+  font-weight: var(--fw-semibold);
+}
+/* "Showing the previous report" line above the cards. */
+.oldLine {
+  display: flex;
+  flex: none;
+  justify-content: center;
+  box-sizing: border-box;
+  max-width: min(100%, calc(var(--cw) + 32px));
+  margin-bottom: -8px;
+  padding: 0 16px;
+}
+.oldText {
+  min-width: 0;
+  font-size: var(--fs-caption);
+  line-height: 1.5;
+  color: var(--color-text-muted);
+}
+.settleDone {
+  margin: 0 0 22px;
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-medium);
+  color: var(--color-text-muted);
+}
+/* completion: the skeleton below fades back */
+.skelDone > div,
+.skelDone > div > div { animation: none; }
+.skelDone > div { opacity: 0.4; transition: opacity var(--motion-slow) var(--motion-ease-out); }
+@media (prefers-reduced-motion: reduce) {
+  .skelDone > div { transition: none; }
+}

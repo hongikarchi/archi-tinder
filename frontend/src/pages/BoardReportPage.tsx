@@ -8,7 +8,8 @@ import {
   ReportNotice, OwnerMeta, ViewerMeta, OwnerTools, ViewerTools, TitleEdit, EditGrid, DeleteFooter,
 } from './boardReport/BoardReportParts.tsx'
 import { useTranslation } from '../i18n/index.ts'
-import { generateReport, getProjectRecommendations } from '../api/projects.ts'
+import { getProjectRecommendations } from '../api/projects.ts'
+import { reportJobs } from '../hooks/useReportJobs.ts'
 import { useRegeneration } from '../hooks/useRegeneration.tsx'
 import { useBoardEdit } from '../hooks/useBoardEdit.ts'
 import { useBoardReaction } from '../hooks/useBoardReaction.ts'
@@ -82,22 +83,23 @@ export default function BoardReportPage({ boardId, boardData, onResume, onLogout
     if (genRef.current) return
     genRef.current = true
 
-    generateReport(boardId)
+    reportJobs.generate(boardId, { clientLikedCount: countDistinctLiked(board) })
       .then(data => {
         if (data?.final_report) {
           setLocalReport(data.final_report)
           setLocalAxisScores(data.axis_scores || null)
         } else {
+          console.error(`[reportPath:BoardReportPage.autoGenerate] project=${boardId} response had no final_report`)
           setGenError(true)
         }
       })
       .catch(err => {
-        console.error('[BoardReportPage] generateReport failed:', err)
+        console.error(`[reportPath:BoardReportPage.autoGenerate] project=${boardId}`, err)
         setGenError(true)
       })
     // No finally-reset of genRef — auto-generate fires at most once per mount.
     // Retry is user-initiated (handleRetry resets the ref).
-  }, [shouldAutoGenerate, boardId])
+  }, [shouldAutoGenerate, boardId, board])
 
   // Recommendations: owners and (public-board) viewers. A failed or empty fetch
   // just hides the section.

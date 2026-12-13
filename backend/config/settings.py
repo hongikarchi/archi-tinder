@@ -252,6 +252,8 @@ REST_FRAMEWORK = {
         'project_recommendations': '30/min',
         'report_generate':  '10/hour',
         'report_image':     '5/hour',
+        # Discovery promote-to-taste (registry; effective value = class attr).
+        'promote_to_taste': '20/min',
         # MESSAGING (FULL-MESSAGING-1): registry only — effective values are class attrs
         # in apps/messaging/throttling.py (code-pinned).
         'conversation_open': '60/day',
@@ -495,6 +497,10 @@ RECOMMENDATION = {
     'discovery_local_sim_radius': 0.55,          # cosine SIM to nearest centroid to count as local/취향
     'discovery_centroid_cache_ttl': 21600,       # 6h — app-session fixed
     'discovery_promote_threshold': 10,    # Discovery likes that unlock the promote-to-taste (analysis) CTA
+    'discovery_promote_prefetch_enabled': True,   # precompute the promote taste-seeded pool in a background thread once the draft reaches the promote threshold
+    'discovery_promote_prefetch_ttl_seconds': 600,   # how long a prefetched pool stays reusable (exact-key match only)
+    'discovery_promote_prefetch_wait_seconds': 12,   # max time promote waits for an in-flight prefetch of the same key before computing itself; wait + cold compute should fit the 30 s client timeout
+    'discovery_promote_prefetch_max_concurrent': 2,   # prefetch computations running at once per process; further requests are skipped (promote then computes itself)
     # Search (get_corpus_tag_df / engine.search_by_filters_scored) TF-IDF corpus DF cache TTL (24h)
     'corpus_df_cache_ttl_seconds': 86400,
     'discovery_like_hard_cap': 50,  # Discovery draft hard stop: block likes beyond 50; client redirects to Taste
@@ -559,6 +565,11 @@ RECOMMENDATION = {
     # confidence = min(n / axis_confidence_full_n, 1) * max(0, 1 - iqr). n=5
     # liked buildings is treated as "full" confidence (before the iqr penalty).
     'axis_confidence_full_n':     5,
+    # T1-c-1: report/generate accepts `client_liked_count`; if the server's distinct liked count is lower,
+    # re-read the board's liked ids for up to this many seconds (late swipe writes) before generating anyway.
+    # Only the request holding the per-project generation lock waits; concurrent duplicates skip it.
+    'report_like_recheck_max_s':     3.0,
+    'report_like_recheck_interval_s': 0.5,  # sleep between those re-reads (seconds)
 }
 
 _check_async_prefetch_safety(

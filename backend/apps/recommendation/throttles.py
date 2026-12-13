@@ -82,3 +82,13 @@ class ReportImageThrottle(UserRateThrottle):
     """
     scope = 'report_image'
     rate  = '5/hour'
+
+
+class PromoteToTasteThrottle(UserRateThrottle):
+    """20 Discovery promotes per minute per authenticated user.
+
+    A cold promote runs the seeded-pool query (5-24 s) on a request thread, so
+    the cap bounds how many threads one user can occupy.
+    """
+    scope = 'promote_to_taste'
+    rate  = '20/min'

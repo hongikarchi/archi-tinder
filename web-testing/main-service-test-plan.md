@@ -76,7 +76,7 @@ Failure:
 Implemented:
 
 - `/discovery` swipe deck with 10-card chunks.
-- Right swipe records Discovery like; left swipe records pass.
+- Right swipe records Discovery like; left swipe records dislike (legacy name: pass).
 - User taste state labels: cold, single, multi.
 - Prefetch at low deck count, sessionStorage deck cache, seen-card shake on reappearance.
 - 10-like trigger card that can promote Discovery draft into Taste analysis.

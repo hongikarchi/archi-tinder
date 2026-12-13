@@ -1,32 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { isReportStale, shouldRegenerateOnOpen, shouldRegenerateAfterSession, shouldFetchBoardBeforeReport, pickServerBoardName, countDistinctLiked, staleReason, staleReasonKey } from './reportStale.ts'
+import { shouldRegenerateAfterSession, shouldFetchBoardBeforeReport, pickServerBoardName, countDistinctLiked, staleReason, regenClientLikedCount } from './reportStale.ts'
 // swipeSettle tests ride this file (package.json test script is an explicit file list)
 import './swipeSettle.test.mjs'
-
-const board = (over = {}) => ({ final_report: { persona_type: 'x' }, liked_ids: ['a'], ...over })
-
-test('isReportStale: undefined is false, boolean is returned as-is', () => {
-  assert.equal(isReportStale(board()), false)
-  assert.equal(isReportStale(board({ report_stale: true })), true)
-  assert.equal(isReportStale(board({ report_stale: false })), false)
-  assert.equal(isReportStale(null), false)
-})
-
-test('shouldRegenerateOnOpen: owner + stale + liked only', () => {
-  assert.equal(shouldRegenerateOnOpen({ isOwner: true, board: board({ report_stale: true }) }), true)
-  assert.equal(shouldRegenerateOnOpen({ isOwner: false, board: board({ report_stale: true }) }), false)
-  assert.equal(shouldRegenerateOnOpen({ isOwner: true, board: board({ report_stale: false }) }), false)
-  assert.equal(shouldRegenerateOnOpen({ isOwner: true, board: board({ report_stale: true, liked_ids: [] }) }), false)
-  assert.equal(shouldRegenerateOnOpen({ isOwner: true, board: board({ report_stale: true, final_report: null }) }), false)
-})
-
-test('shouldRegenerateOnOpen: first generation / fresh save never counts as stale', () => {
-  const stale = board({ report_stale: true })
-  assert.equal(shouldRegenerateOnOpen({ isOwner: true, board: stale, hasLocalReport: true }), false)
-  assert.equal(shouldRegenerateOnOpen({ isOwner: true, board: stale, freshlySaved: true }), false)
-  assert.equal(shouldRegenerateOnOpen({ isOwner: true, board: board({ final_report: null, report_stale: true }) }), false)
-})
 
 test('shouldRegenerateAfterSession: only an existing report with new likes / server-stale', () => {
   assert.equal(shouldRegenerateAfterSession({ hadReport: false, newLikes: 3, reportStale: true }), false)
@@ -39,6 +15,15 @@ test('shouldRegenerateAfterSession: only an existing report with new likes / ser
   assert.equal(shouldRegenerateAfterSession({ hadReport: true, newLikes: 5, reportStale: false, reportSigned: true }), false)
   assert.equal(shouldRegenerateAfterSession({ hadReport: true, newLikes: 5, reportStale: false, reportSigned: false }), true)
   assert.equal(shouldRegenerateAfterSession({ hadReport: true, newLikes: 0, reportStale: true, reportSigned: true }), true)
+})
+
+test('isReportKnownFresh: failed generation or failed fetch is never fresh', async () => {
+  const { isReportKnownFresh } = await import('./reportStale.ts')
+  assert.equal(isReportKnownFresh({ generating: true, generated: true }), true)
+  assert.equal(isReportKnownFresh({ generating: true, generated: false }), false)
+  assert.equal(isReportKnownFresh({ generating: true, generated: true, fetchFailed: true }), true)
+  assert.equal(isReportKnownFresh({ generating: false, generated: false }), true)
+  assert.equal(isReportKnownFresh({ generating: false, generated: false, fetchFailed: true }), false)
 })
 
 test('shouldFetchBoardBeforeReport: only a fresh temp board skips the fetch', () => {
@@ -70,7 +55,17 @@ test('staleReason: added / removed / changed / legacy', () => {
   assert.equal(staleReason({ likedCount: 4, report: null }), 'changed')
   assert.equal(staleReason({ likedCount: 4, report: { source_count: '4' } }), 'changed')
   assert.equal(staleReason({ likedCount: 4, report: { source_count: 2.5 } }), 'changed')
-  assert.equal(staleReasonKey({ likedCount: 5, report: { source_count: 4 } }), 'persona.staleAdded')
-  assert.equal(staleReasonKey({ likedCount: 1, report: { source_count: 4 } }), 'persona.staleRemoved')
-  assert.equal(staleReasonKey({ likedCount: 1, report: {} }), 'persona.staleRegenerating')
+})
+
+test('a like still saving forces regeneration even when the server flag is fresh', () => {
+  assert.equal(shouldRegenerateAfterSession({ hadReport: true, reportStale: false, reportSigned: true, pendingLikes: 1 }), true)
+  assert.equal(shouldRegenerateAfterSession({ hadReport: false, pendingLikes: 1 }), false)
+})
+
+test('regenClientLikedCount: larger of local cards and fetched board + pending', () => {
+  const board = { liked_ids: ['a', 'b', 'c'] }
+  assert.equal(regenClientLikedCount({ cards: [{ image_id: 'd' }], extraLikes: 1, board, pendingLikes: 1 }), 4)
+  assert.equal(regenClientLikedCount({ cards: [{ image_id: 'd' }, { image_id: 'e' }] }), 2)
+  assert.equal(regenClientLikedCount({ cards: undefined, board }), 3)
+  assert.equal(regenClientLikedCount({ cards: undefined }), undefined)
 })

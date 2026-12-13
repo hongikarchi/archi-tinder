@@ -2,7 +2,7 @@
 views/discovery.py — Discovery tab v3.2 endpoints.
 
 GET  /api/v1/discovery/                    — 10-card chunk (Tier-aware FPS + interleave)
-POST /api/v1/discovery/feedback/           — record like/pass into a draft Project
+POST /api/v1/discovery/feedback/           — record like/dislike into a draft Project
 POST /api/v1/discovery/promote-to-taste/  — promote draft likes into a pre-seeded Taste session
 
 v3.2 changes vs v3.1:
@@ -38,6 +38,8 @@ from ..caches import (
     evict_project_detail,
 )
 from ..services.hydration import cache_embedding
+from ..services import promote_prefetch
+from ..throttles import PromoteToTasteThrottle
 from ..taste_start import session_pool, session_selector, swipe_rules
 from ..discovery_feed import (  # noqa: F401
     DISCOVERY_DRAFT_PREFIX,
@@ -179,7 +181,7 @@ class DiscoveryFeedbackView(APIView):
     Body:
       {
         "canonical_bld_id": "bld_000123",
-        "action": "like" | "pass",
+        "action": "like" | "dislike"   ("pass" accepted as a deprecated alias),
         "draft_id": "<uuid>"   (optional)
       }
 
@@ -189,11 +191,11 @@ class DiscoveryFeedbackView(APIView):
       - draft_id omitted → create new draft.
 
     "like" → append {id, intensity:1.0} to draft.liked_ids (deduped by id).
-    "pass" → append id to draft.disliked_ids (deduped; preserves order; rolling
+    "dislike" → append id to draft.disliked_ids (deduped; preserves order; rolling
              dislike_history for centroid computation).
 
     Response:
-      { "draft_id": "<uuid>", "draft_like_count": N, "draft_pass_count": N }
+      { "draft_id": "<uuid>", "draft_like_count": N, "draft_dislike_count": N }
     """
     permission_classes = [IsAuthenticated]
 
@@ -240,9 +242,14 @@ class DiscoveryFeedbackView(APIView):
             )
 
         # Validate action
-        if action not in ('like', 'pass'):
+        # DEPRECATED alias: remove after 2027-01
+        # Legacy 'pass' (old frontend during the Vercel/Railway deploy window)
+        # is treated exactly as 'dislike'.
+        if action == 'pass':
+            action = 'dislike'
+        if action not in ('like', 'dislike'):
             return Response(
-                {'detail': 'action must be "like" or "pass"'},
+                {'detail': 'action must be "like" or "dislike"'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -298,7 +305,7 @@ class DiscoveryFeedbackView(APIView):
                     liked.append({'id': bld_id, 'intensity': 1.0})
                 draft.liked_ids = liked[-_DRAFT_LIKE_CAP:]
                 draft.save(update_fields=['liked_ids', 'updated_at'])
-            else:  # pass  (UNCHANGED)
+            else:  # dislike
                 disliked = list(draft.disliked_ids or [])
                 if bld_id not in disliked:
                     disliked.append(bld_id)
@@ -310,11 +317,23 @@ class DiscoveryFeedbackView(APIView):
         evict_user_profile_detail(profile.user.id)
         evict_project_detail(str(draft.project_id))
 
+        # Promote prefetch: once the draft reaches the promote threshold, precompute
+        # the taste-seeded pool in a background thread (never awaited, never raises).
+        if action == 'like':
+            try:
+                _seeds = list(dict.fromkeys(_draft_liked_id_only(list(draft.liked_ids or []))))
+                if len(_seeds) >= RC.get('discovery_promote_threshold', 10):
+                    _excl = [d for d in _draft_liked_id_only(list(draft.disliked_ids or []))
+                             if isinstance(d, str)]
+                    promote_prefetch.start_prefetch(profile.id, draft.project_id, _seeds, _excl)
+            except Exception as exc:
+                logger.warning('promote-prefetch: trigger failed (%s)', exc)
+
         like_cap_reached = len(draft.liked_ids or []) >= HARD_CAP
         return Response({
             'draft_id': str(draft.project_id),
             'draft_like_count': len(draft.liked_ids or []),
-            'draft_pass_count': len(draft.disliked_ids or []),
+            'draft_dislike_count': len(draft.disliked_ids or []),
             'like_cap_reached': like_cap_reached,
         })
 
@@ -365,8 +384,10 @@ class DiscoveryPromoteView(APIView):
       400 { detail: 'not_enough_likes' } — fewer than 10 draft likes
       403 { detail: 'verify_required', reason: 'board_limit_reached' }
           — guest at the 3-board cap
+      429 — more than 20 promotes per minute (PromoteToTasteThrottle)
     """
     permission_classes = [IsAuthenticated]
+    throttle_classes = [PromoteToTasteThrottle]
 
     def post(self, request):
         profile = _get_profile(request)
@@ -472,8 +493,8 @@ class DiscoveryPromoteView(APIView):
             _disliked_raw = _draft_liked_id_only(list(draft.disliked_ids or [])) if draft else []
             _exclude = [d for d in _disliked_raw if isinstance(d, str)]
             try:
-                pool_ids, pool_scores = engine.create_taste_seeded_pool(
-                    pref_vector, seed_ids, exclude_ids=_exclude,
+                pool_ids, pool_scores = promote_prefetch.get_pool(
+                    profile.id, draft.project_id, seed_ids, pref_vector, _exclude,
                 )
             except Exception as exc:
                 logger.warning('promote-to-taste: HNSW seeded pool failed, falling back (%s)', exc)

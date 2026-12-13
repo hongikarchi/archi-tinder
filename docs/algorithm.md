@@ -204,6 +204,8 @@ _(Updated 2026-05-24 8b4df92: `backend/tools/algorithm_tester.py` deleted in PR 
 
 _(Updated 2026-04-25 2c7be51: §6 session logging infrastructure (Sprint 0 A5) shipped — SessionEvent model + emit_event helper. Wired session_start, pool_creation, swipe (with timing_breakdown), session_end, failure events. Foundation for V_initial bit hypothesis measurement (Topic 03), per-swipe latency budget validation (Investigation 01 O1), Topic 09 ANN trigger detection, and bandit/CF training data accumulation (Topic 05/07). Other events (tag_answer, confidence_update, bookmark, detail_view, external_url_click, session_extend, probe_turn, cohort_assignment) wired when their feature endpoints ship.)_
 
+_(Updated 2026-12-13 feature/algo-cardpass-refine: speed and accuracy pass with no change to scoring, pool shaping or convergence. The Taste pool may be precomputed at the promote threshold and is used only on an exact match of user, draft, likes, dislikes and pool settings; report generation re-checks the client liked count for up to 3 s; swipe and report paths do fewer DB round trips.)_
+
 ---
 
 ## Open Questions

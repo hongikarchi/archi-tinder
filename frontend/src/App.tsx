@@ -30,8 +30,9 @@ import { resetUnreadMessages, refreshUnreadMessages } from './hooks/useUnreadMes
 import { resetUnreadNotifications, refreshUnreadNotifications } from './hooks/useUnreadNotifications.ts'
 import { reportImageJobs } from './hooks/useReportImageJob.ts'
 import { reportJobs } from './hooks/useReportJobs.ts'
-import { shouldRegenerateAfterSession, shouldFetchBoardBeforeReport, pickServerBoardName } from './utils/reportStale.ts'
+import { shouldRegenerateAfterSession, shouldFetchBoardBeforeReport, isReportKnownFresh, pickServerBoardName, countDistinctLikedCards, regenClientLikedCount } from './utils/reportStale.ts'
 import { createSwipeSettler } from './utils/swipeSettle.ts'
+import { createSettleWait } from './utils/settleWait.ts'
 import { ONBOARDING_FLAG_KEY } from './utils/onboardingFlag.ts'
 
 // ADMIN-DBCHECK-1 / ADMIN-DASH-1: operator pages under /admin/* — lazy so they
@@ -74,16 +75,19 @@ export default function App() {
   const [isSessionCompleted, setIsSessionCompleted] = useState(false)
   const [isResultLoading, setIsResultLoading] = useState(false)
   const [swipeError, setSwipeError] = useState(null)
-  // Tracks in-flight recordSwipe() calls. Button gates on this so the
-  // "Finish & View Report" button can't fire before the backend save settles.
-  const [swipePending, setSwipePending] = useState(0)
-  // Non-reactive mirror of swipePending + waiter registry: report generation awaits
-  // the last swipe POST so it never builds from a liked set missing the final like.
+  // Uncommitted recordSwipe() POSTs + waiter registry: report generation awaits
+  // the last swipe so it never builds from a liked set missing the final like.
   const swipeSettlerRef = useRef(null)
   if (!swipeSettlerRef.current) swipeSettlerRef.current = createSwipeSettler()
-  const awaitSwipesSettled = () => swipeSettlerRef.current.wait()
-  // For callers that are themselves inside a counted swipe (own unit excluded).
-  const awaitOtherSwipesSettled = () => swipeSettlerRef.current.wait({ excluding: 1 })
+  // The Finish-click wait (timeline + choices), shared by goToResults and
+  // ResultsPage so both see one state and "save now" releases both.
+  const [settleWait] = useState(() => createSettleWait(swipeSettlerRef.current))
+  const awaitSwipesSettled = () => settleWait.start()
+  // The liked card whose POST has not committed yet (swipes are serialized).
+  const pendingLikeRef = useRef(null)
+  const getPendingLikeCards = () => (pendingLikeRef.current ? [pendingLikeRef.current] : [])
+  // For the swipe-completion flow, which has already released its own unit.
+  const awaitOtherSwipesSettled = () => swipeSettlerRef.current.wait()
   // keepExploringChosen: true once the user LEFT-swipes the action card.
   // Gates the top "Finish & View Report" button so it only appears AFTER the
   // action card is passed, not the moment action_card_shown arrives from the backend.
@@ -428,18 +432,23 @@ export default function App() {
     const localId = project.id
     navigate('/result/' + sessionId)
     setIsResultLoading(true)
+    // A like still saving is not in `project` yet.
+    const extraLikes = getPendingLikeCards().length
     try {
       // Last like must be committed before the report is (re)built from the liked set.
       await awaitSwipesSettled()
       const [resultData] = await Promise.all([
         api.getResult({ session_id: sessionId }),
-        ensureFreshReport(project),
+        ensureFreshReport(project, { extraLikes }),
       ])
       setProjects(prev => prev.map(p => p.id === localId ? {
         ...p,
         predictedLikes: resultData.predicted_like_images || [],
       } : p))
-    } catch { /* ResultsPage fetches on entry */ }
+    } catch (err) {
+      // ResultsPage fetches on entry; predictedLikes simply stays as it was.
+      console.error(`[reportPath:goToResults.getResult] project=${project.backendId || localId}`, err)
+    }
     finally { setIsResultLoading(false) }
   }
 
@@ -453,14 +462,24 @@ export default function App() {
   //  - allowFirst (swipe completion only): first generation, image starts
   //    immediately in parallel (facts-based prompt, no report needed).
   // Never throws. `extraLikes` = a like not yet reflected in `project`.
+  // A like still saving here (the user chose "save now") forces regeneration.
   async function ensureFreshReport(project, { extraLikes = 0, allowFirst = false } = {}) {
     const backendId = project?.backendId
     const localId = project?.id
     if (!backendId) return
+    // Read before the board fetch: a like committing in between must still count.
+    const pendingLikes = getPendingLikeCards().length
     try {
       // The fetch's report_stale flag is authoritative; a brand-new temp board with
       // no local report/image cannot own a server report, so it skips the fetch.
-      const fetched = shouldFetchBoardBeforeReport(project) ? await api.getProject(backendId).catch(() => null) : null
+      const mustFetch = shouldFetchBoardBeforeReport(project)
+      let fetchFailed = false
+      const fetched = mustFetch ? await api.getProject(backendId, { throwOnError: true }).catch((err) => {
+        // Unknown board state: never treated as "0 likes / fresh" below.
+        fetchFailed = true
+        console.error(`[reportPath:ensureFreshReport.getProject] project=${backendId}`, err)
+        return null
+      }) : null
       const existingReport = project.finalReport || fetched?.final_report || null
       const existingImage = project.reportImage || fetched?.report_image || null
       const regen = shouldRegenerateAfterSession({
@@ -468,6 +487,7 @@ export default function App() {
         newLikes: (project.likesSinceResume || 0) + extraLikes,
         reportStale: fetched ? fetched.report_stale === true : null,
         reportSigned: !!fetched?.final_report?.source_signature,
+        pendingLikes,
       })
       const generating = allowFirst ? (regen || !existingReport) : regen
       const persistImage = img => {
@@ -481,20 +501,28 @@ export default function App() {
       let reportData = null
       if (generating) {
         const run = regen
-          ? reportJobs.regenerate(backendId)
-          : api.generateReport(backendId)
-        reportData = await run.catch((err) => { console.error('report generation failed:', err); return null })
+          ? reportJobs.regenerate(backendId, {
+              clientLikedCount: regenClientLikedCount({ cards: project.likedBuildings, extraLikes, board: fetched, pendingLikes }),
+            })
+          : reportJobs.generate(backendId, { clientLikedCount: countDistinctLikedCards(project.likedBuildings, extraLikes) })
+        reportData = await run.catch((err) => {
+          console.error(`[reportPath:ensureFreshReport.generate] project=${backendId} mode=${regen ? 'regen' : 'first'}`, err)
+          return null
+        })
       }
-      const finalReport = reportData?.final_report || existingReport
-      const axisScores = reportData?.axis_scores || (!reportData ? fetched?.axis_scores : null) || null
+      // A failed generation must not promote the fetched (possibly stale) server
+      // report to the local current report: keep only what the project already had,
+      // so ResultsPage repair / the stale notice can recover.
+      const finalReport = reportData?.final_report || (generating ? (project.finalReport || null) : existingReport)
+      const axisScores = reportData?.axis_scores || (!generating ? fetched?.axis_scores : null) || null
       setProjects(prev => prev.map(p => p.id === localId ? {
         ...p,
         ...(finalReport ? { finalReport } : {}),
         ...(axisScores ? { axisScores } : {}),
         ...(!p.reportImage && existingImage ? { reportImage: existingImage, reportImageMime: fetched?.report_image_mime || p.reportImageMime } : {}),
         // Counter only resets once the report is known fresh (a failed regeneration
-        // keeps the local fallback for legacy reports).
-        ...(!generating || reportData ? { likesSinceResume: 0 } : {}),
+        // or a failed board fetch keeps the local fallback for legacy reports).
+        ...(isReportKnownFresh({ generating, generated: !!reportData, fetchFailed }) ? { likesSinceResume: 0 } : {}),
       } : p))
       if (!reportData) return
       // The server renames the board to follow the new persona name (first
@@ -505,14 +533,16 @@ export default function App() {
         if (!name) return
         setProjects(prev => prev.map(p => (p.id === localId && p.projectName !== name)
           ? { ...p, projectName: name } : p))
-      }).catch(() => {})
+      }).catch((err) => {
+        console.error(`[reportPath:ensureFreshReport.nameRefresh] project=${backendId}`, err)
+      })
       // FRONT-RESULTS-SAVE-1: prime the save target when the report lands on a temp
       // project, but leave the sheet closed; the ResultsPage CTA opens it.
       if (finalReport && project.isTemp) {
         setSaveModalProject({ backendId, finalReport, localId })
       }
     } catch (err) {
-      console.error('ensureFreshReport failed:', err)
+      console.error(`[reportPath:ensureFreshReport] project=${backendId}`, err)
     }
   }
   // ── End shared results navigation ─────────────────────────────────────────
@@ -538,6 +568,12 @@ export default function App() {
 
   async function handleSwipeCard(action) {
     if (swipeLock.current) {
+      // Opting in to the report while the previous swipe is still saving must not
+      // be dropped: the results screen waits for that swipe itself.
+      if (action === 'like' && isActionCard(currentCard)) {
+        await goToResults(projects.find(p => p.id === activeProjectId))
+        return
+      }
       // Card may have flown off-screen during the lock window.
       // Force TinderCard remount so it reappears centered instead of going blank.
       setCardResetToken(t => t + 1)
@@ -625,10 +661,16 @@ export default function App() {
       ts: Date.now(),
     }
 
-    // Mark swipe in-flight — prevents "Finish & View Report" button from firing
-    // while recordSwipe() is pending (optimistic bump can reach isAt100 instantly).
-    setSwipePending(n => n + 1)
+    // Mark swipe in-flight: report generation waits until it is committed.
     swipeSettlerRef.current.increment()
+    pendingLikeRef.current = action === 'like' ? swipedCard : null
+    let released = false
+    const releaseSwipe = ({ failed = false } = {}) => {
+      if (released) return
+      released = true
+      pendingLikeRef.current = null
+      swipeSettlerRef.current.decrement({ failed })
+    }
 
     if (canInstantSwap) {
       setCurrentCard(savedPrefetch)
@@ -691,6 +733,8 @@ export default function App() {
           likesSinceResume: (p.likesSinceResume || 0) + (action === 'like' ? 1 : 0),
         }
       }))
+      // Committed: release now, not after image preload / report generation below.
+      releaseSwipe()
 
       swipeRetryCount.current = 0
       setSwipeError(null)
@@ -717,17 +761,18 @@ export default function App() {
           resultPromise.catch(() => {}) // surfaced by the await below
           const [resultData] = await Promise.all([
             resultPromise,
-            // Own swipe is still pending here; wait only for OTHER in-flight swipes
+            // Own swipe is already released; wait for any OTHER in-flight swipe
             // so the report's liked set includes every committed like.
             awaitOtherSwipesSettled().then(settled => {
-              if (!settled) console.warn('[swipe] report built before in-flight swipes settled')
+              if (!settled) console.error(`[reportPath:swipeComplete.settle] project=${project.backendId || activeProjectId} report built before in-flight swipes settled`)
               return ensureFreshReport(project, { extraLikes: action === 'like' ? 1 : 0, allowFirst: true })
             }),
           ])
           setProjects(prev => prev.map(p => p.id === activeProjectId
             ? { ...p, predictedLikes: resultData.predicted_like_images || [] } : p))
-        } catch {
+        } catch (err) {
           // ResultsPage will attempt a fresh GET /result/ on entry.
+          console.error(`[reportPath:swipeComplete.getResult] project=${project.backendId || activeProjectId}`, err)
         } finally {
           setIsResultLoading(false)
         }
@@ -833,8 +878,9 @@ export default function App() {
       const log = swipeLog.current
       if (log.length >= 10) log.shift()
       log.push(_dbg)
-      setSwipePending(n => Math.max(0, n - 1))
-      swipeSettlerRef.current.decrement()
+      // Still held here = the POST did not commit. A delayed auto-retry runs after
+      // the wait has ended, so it does not count towards this wait.
+      releaseSwipe({ failed: true })
       setIsSwipeLoading(false)
       swipeLock.current = false
     }
@@ -922,12 +968,13 @@ export default function App() {
     if (needsOnboarding) sessionStorage.setItem(ONBOARDING_FLAG_KEY, '1')
     else sessionStorage.removeItem(ONBOARDING_FLAG_KEY)
     // Clear Discovery draft session so a re-login always starts a brand-new collection.
-    // Same four keys as handleLogout — prevents a stale draftLikeCount >= 10 from
+    // Same five keys as handleLogout — prevents a stale draftLikeCount >= 10 from
     // triggering a premature Taste card on the next Discovery visit.
     sessionStorage.removeItem('discovery_draft_id')
     sessionStorage.removeItem('discovery_draft_likes')
-    sessionStorage.removeItem('discovery_deck_v2')
+    sessionStorage.removeItem('discovery_deck_v4')
     sessionStorage.removeItem('discovery_seen_ids')
+    sessionStorage.removeItem('discovery_continue_after_trigger')
     setUserId(id)
     if (typeof user === 'object') {
       hydrate(user.theme, user.font)
@@ -995,8 +1042,9 @@ export default function App() {
     // Clear Discovery session so a re-login starts a brand-new collection
     sessionStorage.removeItem('discovery_draft_id')
     sessionStorage.removeItem('discovery_draft_likes')
-    sessionStorage.removeItem('discovery_deck_v2')
+    sessionStorage.removeItem('discovery_deck_v4')
     sessionStorage.removeItem('discovery_seen_ids')
+    sessionStorage.removeItem('discovery_continue_after_trigger')
     setUserId(null)
     setProjects([])
     setActiveProjectId(null)
@@ -1127,7 +1175,6 @@ export default function App() {
     isSessionCompleted,
     isSwipeLoading,
     isResultLoading,
-    swipePending: swipePending as unknown as boolean, // TODO(ts): MainLayoutProps declares boolean; App passes the count (truthiness only)
     keepExploringChosen,
     onSwipe: handleSwipeCard,
     onExtendSession: handleExtendSession,
@@ -1207,7 +1254,7 @@ export default function App() {
           <Route path="library/:folderId" element={<Navigate to="/user/me" replace />} />
           <Route path="user/me" element={<UserProfilePage {...sharedLayoutProps} />} />
           <Route path="user/:userId" element={<UserProfilePage {...sharedLayoutProps} />} />
-          <Route path="result/:sessionId" element={<ResultsPage projects={projects} setProjects={setProjects} onReportGenerated={handleReportGenerated} awaitSwipesSettled={awaitSwipesSettled} onLogout={handleLogout} onRequestSave={handleRequestSave} />} />
+          <Route path="result/:sessionId" element={<ResultsPage projects={projects} setProjects={setProjects} onReportGenerated={handleReportGenerated} awaitSwipesSettled={awaitSwipesSettled} settleWait={settleWait} getPendingLikeCards={getPendingLikeCards} onLogout={handleLogout} onRequestSave={handleRequestSave} />} />
           <Route path="buildings/:buildingId" element={<BuildingDetailPage onLogout={handleLogout} />} />
           <Route path="board/:boardId" element={<BoardRoute onResume={handleResumeProject} onLogout={handleLogout} />} />
           {/* Legacy URL: the report now lives on /board/:boardId (state kept for the post-save toast). */}

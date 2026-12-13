@@ -86,3 +86,70 @@
 }
 
 .solid:disabled { opacity: 0.5; }
+
+/* Promote-failed state: reason line + two compact buttons (36px visual,
+   44px hit via ::after). */
+.errorLine {
+  margin: 14px 0 0;
+  padding: 10px 12px;
+  background: var(--color-surface-2);
+  border-radius: var(--radius-sm);
+  text-align: center;
+  font-size: var(--fs-caption);
+  line-height: 1.6;
+  color: var(--color-text-muted);
+  word-break: keep-all;
+}
+
+.compactRow { gap: 8px; }
+
+.compact {
+  position: relative;
+  flex: 1;
+  height: 36px;
+  padding: 0 8px;
+  border-radius: var(--radius-md);
+  font-family: inherit;
+  font-size: var(--fs-caption);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.compact::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -5px;
+  bottom: -5px;
+}
+
+.compact:disabled { cursor: default; }
+
+.compactGhost {
+  border: 1px solid var(--color-border-soft);
+  background: var(--color-bg);
+  color: var(--color-text-muted);
+  font-weight: 500;
+}
+
+.compactSolid {
+  border: 0;
+  background: var(--color-cta-neutral);
+  color: #fff;
+  font-weight: 600;
+}
+
+/* Saving spinner — follows the button's text color. */
+.spinner {
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, currentColor 25%, transparent);
+  border-top-color: currentColor;
+}
