@@ -56,6 +56,17 @@ class ContestQuerySet(models.QuerySet):
 
     def bulk_create(self, objs, *args, **kwargs):
         objs = list(objs)
+        if kwargs.get('update_conflicts'):
+            # Upsert (#473): on conflict only update_fields are written, so a
+            # validated in-memory (status, source_url) pair can be split -- e.g.
+            # status='published' lands on an existing row that keeps its old
+            # listing-site source_url. Require both or neither.
+            written = set(kwargs.get('update_fields') or ())
+            if len(written & {'status', 'source_url'}) == 1:
+                raise ValidationError({'source_url': ValidationError(
+                    'An upsert must update status and source_url together.',
+                    code='upsert_publish_fields',
+                )})
         for obj in objs:
             for name in URL_FIELDS:
                 _validate_url_value(name, getattr(obj, name))
