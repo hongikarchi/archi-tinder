@@ -308,6 +308,10 @@ export const locales = {
         contestDeadlineApply1: '{title} 신청 마감이 내일이에요',
         contestDeadline7: '{title} 마감이 7일 남았어요',
         contestDeadline1: '{title} 마감이 내일이에요',
+        contestDeadlineApplyToday: '{title} 신청 마감이 오늘이에요',
+        contestDeadlineToday: '{title} 마감이 오늘이에요',
+        contestDeadlineApplyDays: '{title} 신청 마감이 {days}일 남았어요',
+        contestDeadlineDays: '{title} 마감이 {days}일 남았어요',
         contestDeadline: '{title} 마감이 다가오고 있어요',
       },
       settings: {
@@ -1560,6 +1564,10 @@ export const locales = {
         contestDeadlineApply1: 'Applications for {title} close tomorrow',
         contestDeadline7: '{title} closes in 7 days',
         contestDeadline1: '{title} closes tomorrow',
+        contestDeadlineApplyToday: 'Applications for {title} close today',
+        contestDeadlineToday: '{title} closes today',
+        contestDeadlineApplyDays: 'Applications for {title} close in {days} days',
+        contestDeadlineDays: '{title} closes in {days} days',
         contestDeadline: 'The deadline for {title} is approaching',
       },
       settings: {

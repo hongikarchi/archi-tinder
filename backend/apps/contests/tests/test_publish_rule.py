@@ -139,6 +139,30 @@ class TestBulkCreate:
             )
         assert Contest.objects.get(import_key='k1').title == 'existing'
 
+    @pytest.mark.parametrize('fields', [['title', 'status'], ['title', 'source_url']])
+    def test_upsert_rejects_split_publish_pair(self, fields):
+        """#473: writing only one of status / source_url on conflict could publish a
+        row with its old listing-site source (or re-source a published row)."""
+        _make(title='existing', import_key='k1', status='hidden', source_url='https://lectus.kr/x')
+        with pytest.raises(ValidationError) as ei:
+            Contest.objects.bulk_create(
+                [Contest(**_kw(title='changed', import_key='k1'))],
+                update_conflicts=True, unique_fields=['import_key'], update_fields=fields,
+            )
+        assert [e.code for e in ei.value.error_dict['source_url']] == ['upsert_publish_fields']
+        row = Contest.objects.get(import_key='k1')
+        assert (row.title, row.status) == ('existing', 'hidden')
+
+    def test_upsert_with_both_publish_fields_ok(self):
+        _make(title='existing', import_key='k1', status='hidden', source_url='https://lectus.kr/x')
+        Contest.objects.bulk_create(
+            [Contest(**_kw(title='changed', import_key='k1'))],
+            update_conflicts=True, unique_fields=['import_key'],
+            update_fields=['title', 'status', 'source_url'],
+        )
+        row = Contest.objects.get(import_key='k1')
+        assert (row.title, row.status) == ('changed', 'published')
+
     def test_upsert_ok_updates_row(self):
         _make(title='existing', import_key='k1')
         Contest.objects.bulk_create(

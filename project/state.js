@@ -23,11 +23,18 @@
 window.PROJECT_STATE = {
   meta: {
     name: 'ArchiTinder — Make Web',
-    updatedAt: '2026-12-13 13:14 KST',
-    head: '3a3c123',
-    branch: 'feature/algo-cardpass-refine',
+    updatedAt: '2026-12-17 20:03 KST',
+    head: '871fd97',
+    branch: 'feature/sns-contest-fixes',
   },
   done: [
+    {
+      id: 'PR #519',
+      title: 'perf(cardpass): faster promote/swipe, accurate report pipeline, safer exit paths',
+      completedAt: '2026-12-13',
+      prs: [519],
+      note: '',
+    },
     {
       id: 'PR #513',
       title: 'feat(admin): open admin gate on local DEBUG server',
@@ -75,13 +82,6 @@ window.PROJECT_STATE = {
       title: 'feat(frontend): migrate src JS/JSX to TypeScript — types only',
       completedAt: '2026-11-21',
       prs: [502],
-      note: '',
-    },
-    {
-      id: 'PR #497',
-      title: 'fix(SNS-BLOCK-SYNC-1): apply server blocked_by_me both ways, fetch status while hidden',
-      completedAt: '2026-11-21',
-      prs: [497],
       note: '',
     },
   ],
@@ -176,12 +176,6 @@ window.PROJECT_STATE = {
         title: '카드 패스 남은 버그',
         note: '안내 카드로 리포트에 갔다가 /swipe로 돌아오면 카드가 화면 밖에 남음 (SwipePage.tsx)',
         issue: 516,
-      },
-      {
-        id: 'INFRA-PASEO-1',
-        title: 'Paseo 작업 공간 방식으로 세팅',
-        note: '이 PC에서 Paseo 방식으로 일하도록 프로젝트를 세팅합니다. 메인 폴더는 `develop`에 머무는 관제탑이 되고, 작업마다 Paseo 작업 공간(별도 폴더)과 탭이 생깁니다.',
-        issue: 514,
       },
       {
         id: '#feat(report): pre-set Korean building d',
@@ -388,12 +382,6 @@ window.PROJECT_STATE = {
         title: 'fix(messaging): follow-model leftovers — phantom unread, open/follow block races, status throttle',
         note: 'Follow-ups from #505 review (2026-11-22):',
         issue: 506,
-      },
-      {
-        id: '#chore: small leftovers from SNS cleanup',
-        title: 'chore: small leftovers from SNS cleanup + block sync',
-        note: 'project/file-roles.json:159 still lists deleted backend/apps/social/serializers.py (#496).',
-        issue: 500,
       },
       {
         id: '#test(discovery): retarget create_discov',
@@ -609,6 +597,13 @@ window.PROJECT_STATE = {
   },
   prs: [
     {
+      number: 519,
+      title: 'perf(cardpass): faster promote/swipe, accurate report pipeline, safer exit paths',
+      mergedAt: '2026-12-13T04:20:59Z',
+      mergedAtKST: '2026-12-13 13:20 KST',
+      sha: '871fd97',
+    },
+    {
       number: 513,
       title: 'feat(admin): open admin gate on local DEBUG server',
       mergedAt: '2026-11-27T23:50:39Z',
@@ -656,13 +651,6 @@ window.PROJECT_STATE = {
       mergedAt: '2026-11-20T18:40:48Z',
       mergedAtKST: '2026-11-21 03:40 KST',
       sha: 'e6c410b',
-    },
-    {
-      number: 497,
-      title: 'fix(SNS-BLOCK-SYNC-1): apply server blocked_by_me both ways, fetch status while hidden',
-      mergedAt: '2026-11-20T16:29:19Z',
-      mergedAtKST: '2026-11-21 01:29 KST',
-      sha: 'f755a7b',
     },
   ],
   agents: [

@@ -83,7 +83,8 @@ class Command(BaseCommand):
                 if dry_run:
                     ok = would_notify_contest_deadline(recipient, contest, stage, target)
                 else:
-                    ok = notify_contest_deadline(recipient, contest, stage, kind, target)
+                    ok = notify_contest_deadline(recipient, contest, stage, kind, target,
+                                                 days_left=days_left)
                 if ok:
                     created += 1
                 else:

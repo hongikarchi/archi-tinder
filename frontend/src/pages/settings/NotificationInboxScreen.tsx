@@ -22,6 +22,7 @@ import { listNotifications, markRead } from '../../api/notifications.ts'
 import { refreshUnreadNotifications } from '../../hooks/useUnreadNotifications.ts'
 import { useTranslation } from '../../i18n/index.ts'
 import { formatTimeAgo } from '../../utils/timeAgo.ts'
+import { deadlineReminderCopy } from '../../utils/contestDeadline.ts'
 import Avatar from '../../components/Avatar.tsx'
 import PageLogoHeader from '../../components/PageLogoHeader.tsx'
 import PageTopControls from '../../components/PageTopControls.tsx'
@@ -92,12 +93,8 @@ function sentenceFor(n: NotificationItem, t: TranslateFn): string {
       return t('notifications.sentence.newLogin')
     case 'contest_deadline': {
       const title = n.payload?.contest_title || ''
-      const { kind, stage } = n.payload || {}
-      const known = (kind === 'apply' || kind === 'deadline') && (stage === 7 || stage === 1)
-      const key = known
-        ? `contestDeadline${kind === 'apply' ? 'Apply' : ''}${stage}`
-        : 'contestDeadline'
-      return t(`notifications.sentence.${key}`, { title })
+      const { key, days } = deadlineReminderCopy(n.payload)
+      return t(`notifications.sentence.${key}`, { title, days })
     }
     default:
       return ''

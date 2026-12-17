@@ -149,3 +149,22 @@ export function kstInputValueToIso(value: unknown) {
   if (check.getUTCFullYear() !== year || check.getUTCMonth() !== month - 1 || check.getUTCDate() !== day) return null
   return `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${pad2(second)}+09:00`
 }
+
+/**
+ * Inbox copy for a contest_deadline notification (#488): the i18n key under
+ * notifications.sentence.* plus params. Rows carrying `days_left` (KST days to
+ * the deadline when it was sent) say today / tomorrow / N days; older rows fall
+ * back to the stage copy (7 days / tomorrow); anything else is the generic line.
+ */
+export function deadlineReminderCopy(payload: any): { key: string, days?: number } {
+  const { kind, stage, days_left: daysLeft } = payload || {}
+  if (kind !== 'apply' && kind !== 'deadline') return { key: 'contestDeadline' }
+  const base = kind === 'apply' ? 'contestDeadlineApply' : 'contestDeadline'
+  if (Number.isInteger(daysLeft) && daysLeft >= 0 && daysLeft <= 7) {
+    if (daysLeft === 0) return { key: `${base}Today` }
+    if (daysLeft === 1) return { key: `${base}1` }
+    return { key: `${base}Days`, days: daysLeft }
+  }
+  if (stage === 7 || stage === 1) return { key: `${base}${stage}` }
+  return { key: 'contestDeadline' }
+}

@@ -13,6 +13,7 @@ import {
   formatKstDate,
   isoToKstInputValue,
   kstInputValueToIso,
+  deadlineReminderCopy,
 } from './contestDeadline.ts'
 
 const d = s => new Date(s)
@@ -196,5 +197,28 @@ describe('KST datetime-local conversion', () => {
       if (original === undefined) delete process.env.TZ
       else process.env.TZ = original
     }
+  })
+})
+
+describe('deadlineReminderCopy — inbox copy from the reminder payload (#488)', () => {
+  test('days_left drives the copy: today / tomorrow / N days', () => {
+    assert.deepEqual(deadlineReminderCopy({ kind: 'deadline', stage: 1, days_left: 0 }), { key: 'contestDeadlineToday' })
+    assert.deepEqual(deadlineReminderCopy({ kind: 'apply', stage: 1, days_left: 0 }), { key: 'contestDeadlineApplyToday' })
+    assert.deepEqual(deadlineReminderCopy({ kind: 'deadline', stage: 1, days_left: 1 }), { key: 'contestDeadline1' })
+    assert.deepEqual(deadlineReminderCopy({ kind: 'apply', stage: 7, days_left: 3 }), { key: 'contestDeadlineApplyDays', days: 3 })
+    assert.deepEqual(deadlineReminderCopy({ kind: 'deadline', stage: 7, days_left: 7 }), { key: 'contestDeadlineDays', days: 7 })
+  })
+
+  test('rows without days_left keep the stage copy', () => {
+    assert.deepEqual(deadlineReminderCopy({ kind: 'deadline', stage: 7 }), { key: 'contestDeadline7' })
+    assert.deepEqual(deadlineReminderCopy({ kind: 'apply', stage: 1 }), { key: 'contestDeadlineApply1' })
+  })
+
+  test('bad days_left falls back to stage; unknown kind / stage is generic', () => {
+    assert.deepEqual(deadlineReminderCopy({ kind: 'deadline', stage: 7, days_left: 9 }), { key: 'contestDeadline7' })
+    assert.deepEqual(deadlineReminderCopy({ kind: 'deadline', stage: 7, days_left: '3' }), { key: 'contestDeadline7' })
+    assert.deepEqual(deadlineReminderCopy({ kind: 'deadline', stage: 3 }), { key: 'contestDeadline' })
+    assert.deepEqual(deadlineReminderCopy({ kind: 'other', stage: 1, days_left: 0 }), { key: 'contestDeadline' })
+    assert.deepEqual(deadlineReminderCopy(null), { key: 'contestDeadline' })
   })
 })
