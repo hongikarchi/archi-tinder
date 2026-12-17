@@ -14,7 +14,8 @@ class Notification(models.Model):
       password_changed:  {}
       new_login:         {}
       contest_deadline:  {contest_id: int, contest_title: str, stage: 7|1,
-                          kind: 'apply'|'deadline', deadline_at: ISO str}
+                          kind: 'apply'|'deadline', deadline_at: ISO str,
+                          days_left: int 0..7 (absent on rows before #488)}
     """
     TYPE_CHOICES = [
         ('reaction', 'Reaction'),

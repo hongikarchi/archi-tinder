@@ -66,6 +66,7 @@ class TestStages:
         assert n.payload['stage'] == 7
         assert n.payload['kind'] == 'deadline'
         assert n.payload['deadline_at'] == c.submission_deadline.astimezone(UTC).isoformat()
+        assert n.payload['days_left'] == 7
 
     def test_d7_catch_up_at_d3_sends_stage_7_once(self, user_a):
         _, a = user_a
@@ -75,20 +76,22 @@ class TestStages:
         _run()
         n = _notifs(a).get()
         assert n.payload['stage'] == 7
+        assert n.payload['days_left'] == 3  # #488: catch-up copy says 3 days, not 7
 
     def test_d1_window(self, user_a):
         _, a = user_a
         c = _make(submission_deadline=kst(2026, 11, 11))  # days_left 1
         _interest(a, c)
         _run()
-        assert [n.payload['stage'] for n in _notifs(a)] == [1]
+        assert [(n.payload['stage'], n.payload['days_left']) for n in _notifs(a)] == [(1, 1)]
 
     def test_same_day_future_deadline_is_stage_1(self, user_a):
         _, a = user_a
         c = _make(submission_deadline=kst(2026, 11, 10, 18))  # days_left 0, future
         _interest(a, c)
         _run()
-        assert [n.payload['stage'] for n in _notifs(a)] == [1]
+        # #488: D-0 is stored as 0 so the inbox says "today", not "tomorrow"
+        assert [(n.payload['stage'], n.payload['days_left']) for n in _notifs(a)] == [(1, 0)]
 
     def test_d7_then_d1_both_sent_over_time(self, user_a):
         _, a = user_a
@@ -292,6 +295,8 @@ class TestServiceDirect:
         assert notify_contest_deadline(a, c, 7, 'deadline', dl) is True
         assert notify_contest_deadline(a, c, 7, 'deadline', dl) is False
         assert notify_contest_deadline(a, c, 1, 'deadline', dl) is True
+        # days_left is optional (direct callers / pre-#488 rows omit it)
+        assert all('days_left' not in n.payload for n in _notifs(a))
         assert Notification.objects.count() == 2
 
     def test_never_raises(self, user_a):

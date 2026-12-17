@@ -101,11 +101,14 @@ def would_notify_contest_deadline(recipient, contest, stage, deadline_at):
     )
 
 
-def notify_contest_deadline(recipient, contest, stage, kind, deadline_at):
+def notify_contest_deadline(recipient, contest, stage, kind, deadline_at, days_left=None):
     """Emit a 'contest_deadline' notification (FULL-CONTEST-NOTIF-1). Returns True if created.
 
     stage: 7 (D-7) or 1 (D-1). kind: 'apply' (apply_deadline) or 'deadline'
     (submission_deadline fallback). actor is None, category 'social'.
+    days_left: KST days to the deadline at send time (0 = today); stored so the
+    inbox copy matches the actual gap on D-0 / catch-up runs (#488). Not part of
+    the idempotency key.
 
     Skips (returns False) when:
       - recipient opted out: notifications['social']['in_app'] is False
@@ -122,18 +125,21 @@ def notify_contest_deadline(recipient, contest, stage, kind, deadline_at):
         deadline_iso = _deadline_iso(deadline_at)
         if contest_deadline_notification_exists(recipient, contest.pk, stage, deadline_iso):
             return False
+        payload = {
+            'contest_id': contest.pk,
+            'contest_title': contest.title,
+            'stage': stage,
+            'kind': kind,
+            'deadline_at': deadline_iso,
+        }
+        if days_left is not None:
+            payload['days_left'] = days_left
         Notification.objects.create(
             recipient=recipient,
             actor=None,
             type='contest_deadline',
             category='social',
-            payload={
-                'contest_id': contest.pk,
-                'contest_title': contest.title,
-                'stage': stage,
-                'kind': kind,
-                'deadline_at': deadline_iso,
-            },
+            payload=payload,
         )
         return True
     except Exception:
