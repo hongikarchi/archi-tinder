@@ -43,6 +43,7 @@ function toForm(contest?: AdminContest | null): FormState {
     status: c.status || 'hidden',
     submission_deadline: isoToKstInputValue(c.submission_deadline),
     apply_deadline: isoToKstInputValue(c.apply_deadline),
+    apply_start_at: isoToKstInputValue(c.apply_start_at),
     theme: c.theme || '',
     summary: c.summary || '',
     eligibility: c.eligibility || '',
@@ -58,7 +59,7 @@ function toForm(contest?: AdminContest | null): FormState {
 /** Form string -> API value for one field. */
 function toApiValue(key: string, value: string) {
   if (key === 'submission_deadline') return kstInputValueToIso(value) ?? value
-  if (key === 'apply_deadline') return value ? (kstInputValueToIso(value) ?? value) : null
+  if (key === 'apply_deadline' || key === 'apply_start_at') return value ? (kstInputValueToIso(value) ?? value) : null
   if (key === 'team_size' || key === 'poster_url') return value.trim() === '' ? null : value.trim()
   if (TEXT_FIELDS.includes(key)) return value.trim()
   return value
@@ -113,8 +114,10 @@ export default function ContestFormModal({ contest, onClose, onSaved, onChanged 
     if (form.submission_deadline.trim() && !kstInputValueToIso(form.submission_deadline)) {
       missing.submission_deadline = t('admin.contests.form.invalidDate')
     }
-    if (form.apply_deadline.trim() && !kstInputValueToIso(form.apply_deadline)) {
-      missing.apply_deadline = t('admin.contests.form.invalidDate')
+    for (const key of ['apply_start_at', 'apply_deadline']) {
+      if (form[key].trim() && !kstInputValueToIso(form[key])) {
+        missing[key] = t('admin.contests.form.invalidDate')
+      }
     }
     if (Object.keys(missing).length > 0) {
       setErrors(missing)
@@ -231,6 +234,7 @@ export default function ContestFormModal({ contest, onClose, onSaved, onChanged 
           {select('organizer_type', t('admin.contests.form.organizerType'), ORGANIZER_TYPES, v => t(`admin.contests.organizerType.${v}`))}
         </div>
         {select('status', t('admin.contests.form.status'), CONTEST_STATUSES, v => t(`admin.contests.status.${v}`))}
+        {dateTime('apply_start_at', t('admin.contests.form.applyStartAt'), false)}
         <div className={styles.grid2}>
           {dateTime('submission_deadline', t('admin.contests.form.submissionDeadline'), true)}
           {dateTime('apply_deadline', t('admin.contests.form.applyDeadline'), false)}

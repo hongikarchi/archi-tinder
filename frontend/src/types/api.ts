@@ -177,6 +177,8 @@ export interface AdminContest {
   status?: string
   submission_deadline?: string | null
   apply_deadline?: string | null
+  apply_start_at?: string | null
+  published_at?: string | null
   theme?: string
   summary?: string
   eligibility?: string

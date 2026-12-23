@@ -23,11 +23,18 @@
 window.PROJECT_STATE = {
   meta: {
     name: 'ArchiTinder — Make Web',
-    updatedAt: '2026-12-23 19:59 KST',
-    head: '6ec46e1',
-    branch: 'feature/sns-tabbar-search-first',
+    updatedAt: '2026-12-23 21:15 KST',
+    head: 'ca9a473',
+    branch: 'feature/sns-contest-tabs-api',
   },
   done: [
+    {
+      id: 'PR #521',
+      title: 'feat(tabbar): search tab first; land on /search after login',
+      completedAt: '2026-12-23',
+      prs: [521],
+      note: '',
+    },
     {
       id: 'PR #520',
       title: 'fix(contests): reminder copy follows real days left; upsert publish-pair guard',
@@ -75,13 +82,6 @@ window.PROJECT_STATE = {
       title: 'fix(design): PR1 mobile a11y tokens — contrast, 16px inputs, min caption size',
       completedAt: '2026-11-28',
       prs: [507],
-      note: '',
-    },
-    {
-      id: 'PR #505',
-      title: 'feat(SNS-FOLLOW-1): user follow replaces interest request → accept',
-      completedAt: '2026-11-22',
-      prs: [505],
       note: '',
     },
   ],
@@ -585,6 +585,13 @@ window.PROJECT_STATE = {
   },
   prs: [
     {
+      number: 521,
+      title: 'feat(tabbar): search tab first; land on /search after login',
+      mergedAt: '2026-12-23T11:06:28Z',
+      mergedAtKST: '2026-12-23 20:06 KST',
+      sha: 'ca9a473',
+    },
+    {
       number: 520,
       title: 'fix(contests): reminder copy follows real days left; upsert publish-pair guard',
       mergedAt: '2026-12-17T11:09:02Z',
@@ -632,13 +639,6 @@ window.PROJECT_STATE = {
       mergedAt: '2026-11-27T23:24:09Z',
       mergedAtKST: '2026-11-28 08:24 KST',
       sha: 'ccf95cf',
-    },
-    {
-      number: 505,
-      title: 'feat(SNS-FOLLOW-1): user follow replaces interest request → accept',
-      mergedAt: '2026-11-22T00:44:01Z',
-      mergedAtKST: '2026-11-22 09:44 KST',
-      sha: '6f955f5',
     },
   ],
   agents: [
@@ -1309,6 +1309,10 @@ window.PROJECT_STATE = {
       role: '',
     },
     {
+      path: 'backend/apps/contests/migrations/0004_contest_apply_start_published_at.py',
+      role: '',
+    },
+    {
       path: 'backend/apps/contests/migrations/__init__.py',
       role: '',
     },
@@ -1349,11 +1353,19 @@ window.PROJECT_STATE = {
       role: '',
     },
     {
+      path: 'backend/apps/contests/tests/test_migration_0004.py',
+      role: '',
+    },
+    {
       path: 'backend/apps/contests/tests/test_next_deadline_jeongrim.py',
       role: '',
     },
     {
       path: 'backend/apps/contests/tests/test_publish_rule.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/contests/tests/test_published_at.py',
       role: '',
     },
     {

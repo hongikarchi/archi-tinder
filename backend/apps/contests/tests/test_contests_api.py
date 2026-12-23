@@ -58,6 +58,49 @@ class TestList:
         resp = auth_client_a.get(LIST_URL)
         assert len(resp.data['results']) == 100
 
+    def test_default_list_has_no_closed_rows(self, auth_client_a):
+        open_row = _make('open', days=3)
+        _make('closed', days=-2)
+        for value in ('0', 'true', ''):
+            resp = auth_client_a.get(LIST_URL, {'include_closed': value})
+            assert [r['id'] for r in resp.data['results']] == [open_row.id]
+
+    def test_include_closed_appends_latest_closed_first(self, auth_client_a):
+        late = _make('late', days=30)
+        soon = _make('soon', days=2)
+        closed_old = _make('closed_old', days=-20)
+        closed_new = _make('closed_new', days=-1)
+        _make('closed_hidden', days=-3, status=Contest.STATUS_HIDDEN)
+        _make('closed_pending', days=-3, status=Contest.STATUS_PENDING)
+        _make('open_hidden', days=5, status=Contest.STATUS_HIDDEN)
+        _make('open_pending', days=5, status=Contest.STATUS_PENDING)
+
+        resp = auth_client_a.get(LIST_URL, {'include_closed': '1'})
+        assert resp.status_code == 200
+        rows = resp.data['results']
+        assert [r['id'] for r in rows] == [soon.id, late.id, closed_new.id, closed_old.id]
+        assert [r['is_closed'] for r in rows] == [False, False, True, True]
+
+    def test_include_closed_caps_each_batch(self, auth_client_a):
+        for i in range(103):
+            _make(f'open{i}', days=1 + i)
+        for i in range(53):
+            _make(f'closed{i}', days=-1 - i)
+        rows = auth_client_a.get(LIST_URL, {'include_closed': '1'}).data['results']
+        assert len(rows) == 150
+        assert all(not r['is_closed'] for r in rows[:100])
+        assert all(r['is_closed'] for r in rows[100:])
+        # Latest-closed 50 kept: the three oldest closed rows are cut.
+        assert {r['title'] for r in rows[100:]} == {f'closed{i}' for i in range(50)}
+
+    def test_include_closed_with_few_open_rows(self, auth_client_a):
+        # The closed batch has its own cap; few open rows do not let more closed in.
+        _make('open', days=1)
+        for i in range(55):
+            _make(f'closed{i}', days=-1 - i)
+        rows = auth_client_a.get(LIST_URL, {'include_closed': '1'}).data['results']
+        assert len(rows) == 51
+
     def test_notice_date_null_ok(self, auth_client_a):
         _make(notice_date=None)
         resp = auth_client_a.get(LIST_URL)
@@ -68,8 +111,8 @@ class TestList:
         row = auth_client_a.get(LIST_URL).data['results'][0]
         assert set(row) == {
             'id', 'title', 'organizer', 'organizer_type',
-            'submission_deadline', 'apply_deadline', 'notice_date',
-            'theme', 'summary', 'eligibility', 'team_size',
+            'submission_deadline', 'apply_deadline', 'apply_start_at', 'notice_date',
+            'published_at', 'theme', 'summary', 'eligibility', 'team_size',
             'source_url', 'listing_source', 'listing_url',
             'poster_url', 'poster_credit',
             'interest_count', 'interested', 'next_deadline_kind', 'next_deadline', 'is_closed',

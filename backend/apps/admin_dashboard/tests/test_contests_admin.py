@@ -116,10 +116,11 @@ class TestList:
         row = admin_client.get(LIST_URL).json()['results'][0]
         assert set(row) == {
             'id', 'title', 'organizer', 'organizer_type', 'status', 'submission_deadline',
-            'apply_deadline', 'notice_date', 'theme', 'summary', 'eligibility', 'team_size',
+            'apply_deadline', 'apply_start_at', 'notice_date', 'theme', 'summary',
+            'eligibility', 'team_size',
             'source_url', 'listing_source', 'listing_url', 'poster_url', 'poster_credit',
             'interest_count', 'import_key', 'created_at', 'updated_at', 'last_verified_at',
-            'is_closed',
+            'published_at', 'is_closed',
         }
         assert row['id'] == c.pk
         assert row['status'] == 'hidden'
@@ -458,3 +459,105 @@ class TestErrorCodes:
             LIST_URL, _payload(poster_url='https://www.wevity.com/p.png'), format='json')
         assert resp.status_code == 400
         assert 'poster_host_blocked' in resp.json()['error_codes']['poster_url']
+
+
+@pytest.mark.django_db
+class TestApplyStartAt:
+    def test_create_with_apply_start_kst(self, admin_client):
+        resp = admin_client.post(LIST_URL, _payload(
+            apply_start_at='2026-10-01T09:00', apply_deadline='2026-10-20T09:00',
+        ), format='json')
+        assert resp.status_code == 201, resp.json()
+        c = Contest.objects.get(pk=resp.json()['id'])
+        assert c.apply_start_at.isoformat() == '2026-10-01T00:00:00+00:00'
+
+    def test_create_without_apply_start_is_null(self, admin_client):
+        resp = admin_client.post(LIST_URL, _payload(), format='json')
+        assert resp.status_code == 201
+        assert resp.json()['apply_start_at'] is None
+
+    @pytest.mark.parametrize('extra', [
+        {'apply_start_at': '2026-10-20T09:00', 'apply_deadline': '2026-10-20T09:00'},
+        {'apply_start_at': '2026-10-21T09:00', 'apply_deadline': '2026-10-20T09:00'},
+        # No apply deadline: compared with the submission deadline (2026-10-28 18:00).
+        {'apply_start_at': '2026-10-29T09:00'},
+    ])
+    def test_create_start_not_before_deadline_400(self, admin_client, extra):
+        resp = admin_client.post(LIST_URL, _payload(**extra), format='json')
+        assert resp.status_code == 400
+        body = resp.json()
+        assert body['error_codes']['apply_start_at'] == ['apply_start_after_deadline']
+        assert Contest.objects.count() == 0
+
+    def test_patch_start_only_merges_stored_deadline(self, admin_client):
+        deadline = timezone.now() + timedelta(days=5)
+        c = _make(apply_deadline=deadline)
+        late = (deadline + timedelta(hours=1)).isoformat()
+        resp = admin_client.patch(detail_url(c.pk), {'apply_start_at': late}, format='json')
+        assert resp.status_code == 400
+        assert resp.json()['error_codes']['apply_start_at'] == ['apply_start_after_deadline']
+        c.refresh_from_db()
+        assert c.apply_start_at is None
+
+        early = (deadline - timedelta(days=1)).isoformat()
+        resp = admin_client.patch(detail_url(c.pk), {'apply_start_at': early}, format='json')
+        assert resp.status_code == 200, resp.json()
+
+    def test_patch_deadline_only_merges_stored_start(self, admin_client):
+        start = timezone.now() + timedelta(days=3)
+        c = _make(apply_start_at=start, apply_deadline=start + timedelta(days=2))
+        resp = admin_client.patch(
+            detail_url(c.pk), {'apply_deadline': (start - timedelta(hours=1)).isoformat()},
+            format='json')
+        assert resp.status_code == 400
+        assert resp.json()['error_codes']['apply_start_at'] == ['apply_start_after_deadline']
+
+    def test_patch_clear_apply_deadline_falls_back_to_submission(self, admin_client):
+        start = timezone.now() + timedelta(days=3)
+        c = _make(days=10, apply_start_at=start, apply_deadline=start + timedelta(days=1))
+        resp = admin_client.patch(detail_url(c.pk), {'apply_deadline': None}, format='json')
+        assert resp.status_code == 200, resp.json()
+
+    def test_patch_clear_apply_start(self, admin_client):
+        c = _make(apply_start_at=timezone.now())
+        resp = admin_client.patch(detail_url(c.pk), {'apply_start_at': None}, format='json')
+        assert resp.status_code == 200
+        c.refresh_from_db()
+        assert c.apply_start_at is None
+
+
+@pytest.mark.django_db
+class TestPublishedAtAdmin:
+    def test_create_published_sets_published_at(self, admin_client):
+        resp = admin_client.post(
+            LIST_URL, _payload(status='published', source_url=OFFICIAL), format='json')
+        assert resp.status_code == 201, resp.json()
+        assert resp.json()['published_at'] is not None
+        assert Contest.objects.get(pk=resp.json()['id']).published_at is not None
+
+    def test_create_pending_leaves_published_at_null(self, admin_client):
+        resp = admin_client.post(LIST_URL, _payload(), format='json')
+        assert resp.json()['published_at'] is None
+
+    def test_patch_publish_sets_then_keeps_published_at(self, admin_client):
+        c = _make(status='pending')
+        assert c.published_at is None
+        resp = admin_client.patch(detail_url(c.pk), {'status': 'published'}, format='json')
+        assert resp.status_code == 200, resp.json()
+        c.refresh_from_db()
+        first = c.published_at
+        assert first is not None
+        assert resp.json()['published_at'] is not None
+
+        admin_client.patch(detail_url(c.pk), {'status': 'hidden'}, format='json')
+        admin_client.patch(detail_url(c.pk), {'status': 'published'}, format='json')
+        c.refresh_from_db()
+        assert c.published_at == first
+
+    def test_published_at_is_read_only(self, admin_client):
+        c = _make(status='pending')
+        resp = admin_client.patch(
+            detail_url(c.pk), {'published_at': '2020-01-01T00:00+09:00'}, format='json')
+        assert resp.status_code == 200
+        c.refresh_from_db()
+        assert c.published_at is None
