@@ -152,6 +152,7 @@
   /* Accent (§1.2 exact) */
   --accent-1: #0969DA;
   --accent-1-fill: #0969DA;  /* button/bubble fill under a white label (>=4.5:1); text/ring uses --accent-1 */
+  --accent-1-text: #0860C7;  /* small accent text on a light accent tint (badges) */
   --accent-2: #8250DF;
   --accent-3: #953800;
 
@@ -225,6 +226,7 @@
 
   --accent-1: #4493f8;
   --accent-1-fill: #1f6feb;  /* white label 4.63:1 (accent-1 gives 3.75) */
+  --accent-1-text: #4493f8;  /* small accent text on a light accent tint (badges) */
   --accent-2: #a371f7;
   --accent-3: #e3b341;
 
@@ -289,6 +291,7 @@
   /* Ayu orange accent family */
   --accent-1: #FA8D3E;
   --accent-1-fill: #C05405;  /* darker ayu orange: white label 4.65:1 (accent-1 gives 2.35) */
+  --accent-1-text: #A84904;  /* small accent text on a light accent tint (badges) */
   --accent-2: #86B300;
   --accent-3: #E6BA7E;
 
@@ -352,6 +355,7 @@
   /* SynthWave neon family */
   --accent-1: #FF7EDB;
   --accent-1-fill: #DC009F;  /* darker synthwave pink: white label 4.62:1 (accent-1 gives 2.27) */
+  --accent-1-text: #FF7EDB;  /* small accent text on a light accent tint (badges) */
   --accent-2: #36F9F6;
   --accent-3: #FDE24F;
 

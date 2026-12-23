@@ -168,3 +168,110 @@ export function deadlineReminderCopy(payload: any): { key: string, days?: number
   if (stage === 7 || stage === 1) return { key: `${base}${stage}` }
   return { key: 'contestDeadline' }
 }
+
+// ── List tabs (신규 / 접수중 / 접수예정 / 마감) ────────────────────────────
+
+export type ContestStatus = 'closed' | 'upcoming' | 'soon' | 'open'
+export type ContestTab = 'new' | 'open' | 'upcoming' | 'closed'
+export const CONTEST_TABS: ContestTab[] = ['new', 'open', 'upcoming', 'closed']
+
+const SOON_DAYS = 7
+const NEW_WINDOW_MS = 7 * DAY_MS
+
+/**
+ * List status, first match wins:
+ *  1) closed   — submission deadline passed, or a separate apply deadline
+ *                passed (no new applications possible)
+ *  2) upcoming — apply_start_at is in the future
+ *  3) soon     — nearest remaining deadline is D-7 or closer (KST days)
+ *  4) open     — everything else
+ */
+export function contestStatus(contest: any, now: DateInput = new Date()): ContestStatus {
+  const nowMs = toDate(now)?.getTime() ?? Date.now()
+  const apply = toDate(contest?.apply_deadline)
+  if (isClosed(contest, nowMs) || (apply && apply.getTime() <= nowMs)) return 'closed'
+  const start = toDate(contest?.apply_start_at)
+  if (start && start.getTime() > nowMs) return 'upcoming'
+  const next = nextDeadline(contest, nowMs)
+  const dday = next ? ddayKst(next.at, nowMs) : null
+  if (dday != null && dday <= SOON_DAYS) return 'soon'
+  return 'open'
+}
+
+/**
+ * The date a list row shows and what it means:
+ *  upcoming -> apply_start_at ('start'); open / soon -> nearest deadline
+ *  ('apply' | 'submission'); closed -> the deadline that closed it
+ *  ('apply' when the apply deadline did, else 'ended' at submission).
+ */
+export function contestScheduleDate(contest: any, now: DateInput = new Date()) {
+  const nowMs = toDate(now)?.getTime() ?? Date.now()
+  const status = contestStatus(contest, nowMs)
+  if (status === 'upcoming') return { kind: 'start', at: toDate(contest.apply_start_at) as Date }
+  if (status === 'closed') {
+    const submission = toDate(contest?.submission_deadline)
+    const apply = toDate(contest?.apply_deadline)
+    if (submission && submission.getTime() <= nowMs) return { kind: 'ended', at: submission }
+    return { kind: 'apply', at: apply as Date }
+  }
+  const next = nextDeadline(contest, nowMs)
+  return next ? { kind: next.kind, at: next.at } : null
+}
+
+/** D-n for the list's status column: to apply_start_at when upcoming, else the nearest deadline. null when closed. */
+export function contestDday(contest: any, now: DateInput = new Date()) {
+  const nowMs = toDate(now)?.getTime() ?? Date.now()
+  const status = contestStatus(contest, nowMs)
+  if (status === 'closed') return null
+  const when = contestScheduleDate(contest, nowMs)
+  if (!when) return null
+  return Math.max(0, ddayKst(when.at, nowMs) ?? 0)
+}
+
+/** First published within the last 7 days and not closed. */
+export function isNewContest(contest: any, now: DateInput = new Date()) {
+  const nowMs = toDate(now)?.getTime() ?? Date.now()
+  const published = toDate(contest?.published_at)
+  if (!published || nowMs - published.getTime() > NEW_WINDOW_MS) return false
+  return contestStatus(contest, nowMs) !== 'closed'
+}
+
+const timeOf = (d: Date | null | undefined, fallback: number) => (d ? d.getTime() : fallback)
+
+/** Rows of each tab, already sorted. A "new" row also appears in its status tab. */
+export function groupContestsByTab(contests: any[], now: DateInput = new Date()): Record<ContestTab, any[]> {
+  const nowMs = toDate(now)?.getTime() ?? Date.now()
+  const rows = (contests || []).map(c => ({ c, status: contestStatus(c, nowMs), when: contestScheduleDate(c, nowMs) }))
+  const byTime = (dir: 1 | -1, pick: (r: typeof rows[number]) => Date | null | undefined) =>
+    (a: typeof rows[number], b: typeof rows[number]) => {
+      const diff = dir * (timeOf(pick(a), dir * Infinity) - timeOf(pick(b), dir * Infinity))
+      return diff || (Number(a.c.id) - Number(b.c.id)) * dir
+    }
+  return {
+    new: rows.filter(r => isNewContest(r.c, nowMs))
+      .sort(byTime(-1, r => toDate(r.c.published_at))).map(r => r.c),
+    open: rows.filter(r => r.status === 'open' || r.status === 'soon')
+      .sort(byTime(1, r => r.when?.at)).map(r => r.c),
+    upcoming: rows.filter(r => r.status === 'upcoming')
+      .sort(byTime(1, r => toDate(r.c.apply_start_at))).map(r => r.c),
+    closed: rows.filter(r => r.status === 'closed')
+      .sort(byTime(-1, r => r.when?.at)).map(r => r.c),
+  }
+}
+
+/** Tab to show: a valid ?tab= value, else 신규 — or 접수중 when 신규 is empty. */
+export function resolveContestTab(param: string | null | undefined, newCount: number): ContestTab {
+  if (param && (CONTEST_TABS as string[]).includes(param)) return param as ContestTab
+  return newCount > 0 ? 'new' : 'open'
+}
+
+/** '12.28 (월)' (ko) / 'Dec 28 (Mon)' (en), always KST. */
+export function formatKstShortDate(value: DateInput, language: string = 'ko') {
+  const d = toDate(value)
+  if (!d) return ''
+  const p = kstParts(d)
+  const l = lang(language)
+  const wd = WEEKDAYS[l][p.weekday]
+  if (l === 'en') return `${MONTHS_EN[p.month - 1]} ${p.day} (${wd})`
+  return `${p.month}.${p.day} (${wd})`
+}

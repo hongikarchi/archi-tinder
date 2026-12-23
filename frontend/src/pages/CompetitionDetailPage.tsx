@@ -14,7 +14,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { useTranslation } from '../i18n/index.ts'
 import PageShell from '../components/PageShell.tsx'
 import PageBackButton from '../components/PageBackButton.tsx'
@@ -32,7 +32,7 @@ import {
 } from '../api/contests.ts'
 import { VerifyRequiredError } from '../api/projects.ts'
 import { useNow } from '../hooks/useNow.ts'
-import { formatKstDateTime, formatKstDate } from '../utils/contestDeadline.ts'
+import { CONTEST_TABS, formatKstDateTime, formatKstDate } from '../utils/contestDeadline.ts'
 import { safeHttpUrl } from '../utils/safeUrl.ts'
 import styles from './CompetitionDetailPage.module.css'
 
@@ -40,8 +40,14 @@ const TOAST_MS = 3000
 
 export default function CompetitionDetailPage({ onLogout }) {
   const navigate = useNavigate()
+  const location = useLocation()
   const { t, language } = useTranslation()
   const { competitionId } = useParams()
+  // Back to the list tab the user came from (row Link state); unknown -> plain list.
+  const listTab = (location.state as { listTab?: string } | null)?.listTab
+  const listPath = listTab && (CONTEST_TABS as string[]).includes(listTab)
+    ? `/competitions?tab=${listTab}`
+    : '/competitions'
   const now = useNow()
 
   const [status, setStatus] = useState('loading')   // 'loading' | 'notfound' | 'error' | 'ready'
@@ -99,7 +105,7 @@ export default function CompetitionDetailPage({ onLogout }) {
           <PageBackButton
             inline
             label={t('contest.detail.backAria')}
-            onClick={() => navigate('/competitions')}
+            onClick={() => navigate(listPath)}
           />
         )}
       />
@@ -126,7 +132,7 @@ export default function CompetitionDetailPage({ onLogout }) {
         <EmptyState
           title={t('contest.detail.notFound')}
           actionLabel={t('contest.detail.backToList')}
-          onAction={() => navigate('/competitions')}
+          onAction={() => navigate(listPath)}
         />
       </PageShell>
     )
@@ -152,6 +158,8 @@ export default function CompetitionDetailPage({ onLogout }) {
   const sourceUrl = safeHttpUrl(contest.source_url) || safeHttpUrl(contest.listing_url)
   const applyAt = contest.apply_deadline ? new Date(contest.apply_deadline) : null
   const showApplyRow = Boolean(applyAt) && !Number.isNaN(applyAt.getTime()) && applyAt.getTime() > now.getTime()
+  const startAt = contest.apply_start_at ? new Date(contest.apply_start_at) : null
+  const showStartRow = Boolean(startAt) && !Number.isNaN(startAt.getTime()) && startAt.getTime() > now.getTime()
   const noticeText = contest.notice_date ? formatKstDate(contest.notice_date, language) : ''
   const posterCredit = (contest.poster_credit || '').trim() || (contest.organizer || '').trim()
   const interestCount = Number(contest.interest_count) || 0
@@ -195,6 +203,12 @@ export default function CompetitionDetailPage({ onLogout }) {
       <dd className={`${styles.value} ${styles.deadline}`}>
         {formatKstDateTime(contest.submission_deadline, language)}
       </dd>
+    </div>
+  )
+  const startRow = showStartRow && (
+    <div className={styles.row}>
+      <dt className={styles.label}>{t('contest.detail.applyStart')}</dt>
+      <dd className={styles.value}>{formatKstDateTime(contest.apply_start_at, language)}</dd>
     </div>
   )
   const applyRow = showApplyRow && (
@@ -265,6 +279,7 @@ export default function CompetitionDetailPage({ onLogout }) {
                 </div>
               )}
               {deadlineRow}
+              {startRow}
               {applyRow}
               {noticeRow}
             </dl>
@@ -278,8 +293,9 @@ export default function CompetitionDetailPage({ onLogout }) {
           </span>
           {contest.theme && <p className={styles.fallbackTheme}>{contest.theme}</p>}
           {contest.summary && <p className={styles.fallbackSummary}>{contest.summary}</p>}
-          {(applyRow || noticeRow) && (
+          {(startRow || applyRow || noticeRow) && (
             <dl className={`${styles.rows} ${styles.fallbackRows}`}>
+              {startRow}
               {applyRow}
               {noticeRow}
             </dl>

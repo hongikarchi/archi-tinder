@@ -19,9 +19,12 @@ interface TabsProps {
   onChange: (id: string) => void
   style?: React.CSSProperties
   className?: string
+  /** Live drag position for the underline (see SegmentedControl `dragOffset`). */
+  dragOffset?: number | null
+  ariaLabel?: string
 }
 
-export default function Tabs({ tabs, value, onChange, style, className = '' }: TabsProps) {
+export default function Tabs({ tabs, value, onChange, style, className = '', dragOffset, ariaLabel }: TabsProps) {
   return (
     <SegmentedControl
       as="tabs"
@@ -35,6 +38,8 @@ export default function Tabs({ tabs, value, onChange, style, className = '' }: T
       optionClassName={(opt, isActive) => `${styles.tab} ${isActive ? styles.tabActive : ''}`}
       highlightStyle={{ background: 'var(--color-text)' }}
       renderOption={(opt) => opt.label}
+      dragOffset={dragOffset}
+      ariaLabel={ariaLabel}
     />
   )
 }
