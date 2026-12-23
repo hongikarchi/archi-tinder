@@ -16,6 +16,7 @@ const LOCALIZED_CODES = new Set([
   'source_url_listing_site',
   'invalid_url_scheme',
   'poster_host_blocked',
+  'apply_start_after_deadline',
 ])
 
 type TFn = (key: string) => string

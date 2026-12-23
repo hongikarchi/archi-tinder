@@ -25,8 +25,8 @@ class ContestSerializer(serializers.ModelSerializer):
         model = Contest
         fields = [
             'id', 'title', 'organizer', 'organizer_type',
-            'submission_deadline', 'apply_deadline', 'notice_date',
-            'theme', 'summary', 'eligibility', 'team_size',
+            'submission_deadline', 'apply_deadline', 'apply_start_at', 'notice_date',
+            'published_at', 'theme', 'summary', 'eligibility', 'team_size',
             'source_url', 'listing_source', 'listing_url',
             'poster_url', 'poster_credit',
             'interest_count', 'interested',

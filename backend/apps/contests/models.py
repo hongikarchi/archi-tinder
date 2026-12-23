@@ -12,7 +12,9 @@ import contextvars
 
 from django.core.exceptions import ValidationError
 from django.db import models, transaction
-from django.db.models import Q
+from django.db.models import F, Q, Value
+from django.db.models.functions import Coalesce
+from django.utils import timezone
 
 from .validators import validate_http_url, validate_poster_url, validate_publishable
 
@@ -39,6 +41,17 @@ def _validate_url_value(name, value):
         raise ValidationError({name: exc})
 
 
+def _stamp_first_publish(using):
+    """Give every published row that lacks published_at the current time.
+
+    Bulk paths cannot fill published_at per row without overwriting an existing
+    value, so they write first and then stamp only the rows still NULL.
+    """
+    Contest.objects.using(using).filter(
+        status=Contest.STATUS_PUBLISHED, published_at__isnull=True,
+    ).update(published_at=timezone.now())
+
+
 # Django's bulk_update() issues an internal queryset.update() with Case/When
 # expressions; bulk_update() already validated every object, so that inner call
 # must skip the update() expression guard.
@@ -52,6 +65,9 @@ class ContestQuerySet(models.QuerySet):
     non-empty official http(s) source_url that is not a listing-site domain.
     All errors are field-keyed; publish-rule errors are keyed to 'source_url' (the
     field the operator must fix), not 'status'.
+
+    published_at (first-publish time) is filled on every path that publishes and is
+    never overwritten once set (Contest.save() documents the rule).
     """
 
     def bulk_create(self, objs, *args, **kwargs):
@@ -67,11 +83,27 @@ class ContestQuerySet(models.QuerySet):
                     'An upsert must update status and source_url together.',
                     code='upsert_publish_fields',
                 )})
+            # A conflicting row would get the in-memory value and lose its first
+            # publish time.
+            if 'published_at' in written:
+                raise ValidationError({'published_at': ValidationError(
+                    'An upsert must not update published_at.',
+                    code='upsert_published_at',
+                )})
+        now = timezone.now()
         for obj in objs:
             for name in URL_FIELDS:
                 _validate_url_value(name, getattr(obj, name))
             validate_publishable(obj.status, obj.source_url)
-        return super().bulk_create(objs, *args, **kwargs)
+            if obj.status == Contest.STATUS_PUBLISHED and obj.published_at is None:
+                obj.published_at = now
+        with transaction.atomic(using=self.db):
+            created = super().bulk_create(objs, *args, **kwargs)
+            if kwargs.get('update_conflicts'):
+                # Conflicting rows that became published keep their stored
+                # published_at, which may still be NULL.
+                _stamp_first_publish(self.db)
+        return created
 
     def bulk_update(self, objs, fields, *args, **kwargs):
         objs = list(objs)
@@ -85,7 +117,11 @@ class ContestQuerySet(models.QuerySet):
                 validate_publishable(obj.status, obj.source_url)
         token = _IN_BULK_UPDATE.set(True)
         try:
-            return super().bulk_update(objs, fields, *args, **kwargs)
+            with transaction.atomic(using=self.db):
+                updated = super().bulk_update(objs, fields, *args, **kwargs)
+                if 'status' in fields:
+                    _stamp_first_publish(self.db)
+                return updated
         finally:
             _IN_BULK_UPDATE.reset(token)
 
@@ -109,6 +145,9 @@ class ContestQuerySet(models.QuerySet):
                 )
         # Check + write in one transaction so the checked rows are the written rows
         # (the DB CHECK constraint backstops the blank-source case under races).
+        if kwargs.get('status') == Contest.STATUS_PUBLISHED and 'published_at' not in kwargs:
+            # First publish time: fill only rows that have none (never overwrite).
+            kwargs['published_at'] = Coalesce(F('published_at'), Value(timezone.now()))
         with transaction.atomic(using=self.db):
             self._check_publish_rule_for_update(kwargs)
             return super().update(**kwargs)
@@ -180,6 +219,8 @@ class Contest(models.Model):
     submission_deadline = models.DateTimeField(db_index=True)
     # Only when the participation-application deadline differs from submission.
     apply_deadline = models.DateTimeField(null=True, blank=True)
+    # When applications open. NULL = unknown (never guessed).
+    apply_start_at = models.DateTimeField(null=True, blank=True)
     notice_date = models.DateField(null=True, blank=True)
 
     theme = models.CharField(max_length=200, blank=True)
@@ -206,6 +247,9 @@ class Contest(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     last_verified_at = models.DateTimeField(null=True, blank=True)
+    # First time the row became published ("new" tab). Not created_at: a contest
+    # can sit in pending for a long time before it is published.
+    published_at = models.DateTimeField(null=True, blank=True)
 
     objects = ContestQuerySet.as_manager()
 
@@ -253,7 +297,32 @@ class Contest(models.Model):
         for name in URL_FIELDS:
             _validate_url_value(name, getattr(self, name))
         validate_publishable(self.status, self.source_url)
+        self._fill_published_at(kwargs)
         super().save(*args, **kwargs)
+
+    def _fill_published_at(self, save_kwargs):
+        """Set published_at on the first publish; never overwrite a stored value.
+
+        Hiding and re-publishing keeps the original time. An existing row whose
+        in-memory value is empty re-reads the stored one first, so a stale
+        instance cannot clear or reset it.
+        """
+        if self.published_at is not None:
+            return
+        if self.pk is not None and not self._state.adding:
+            stored = (
+                type(self).objects.using(save_kwargs.get('using') or self._state.db)
+                .filter(pk=self.pk).values_list('published_at', flat=True).first()
+            )
+            if stored is not None:
+                self.published_at = stored
+                return
+        if self.status != self.STATUS_PUBLISHED:
+            return
+        self.published_at = timezone.now()
+        update_fields = save_kwargs.get('update_fields')
+        if update_fields is not None and 'published_at' not in update_fields:
+            save_kwargs['update_fields'] = [*update_fields, 'published_at']
 
     def next_deadline(self, now):
         """Return (kind, datetime) per D9 for the given `now`."""

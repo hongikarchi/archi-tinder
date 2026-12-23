@@ -28,16 +28,16 @@ KST = ZoneInfo('Asia/Seoul')
 
 ADMIN_CONTEST_FIELDS = [
     'id', 'title', 'organizer', 'organizer_type', 'status',
-    'submission_deadline', 'apply_deadline', 'notice_date',
+    'submission_deadline', 'apply_deadline', 'apply_start_at', 'notice_date',
     'theme', 'summary', 'eligibility', 'team_size',
     'source_url', 'listing_source', 'listing_url',
     'poster_url', 'poster_credit',
     'interest_count', 'import_key',
-    'created_at', 'updated_at', 'last_verified_at', 'is_closed',
+    'created_at', 'updated_at', 'last_verified_at', 'published_at', 'is_closed',
 ]
 READ_ONLY_FIELDS = [
     'id', 'interest_count', 'import_key', 'created_at', 'updated_at',
-    'last_verified_at', 'is_closed',
+    'last_verified_at', 'published_at', 'is_closed',
 ]
 # Fields compared before/after a PATCH to report what changed (everything the admin can edit).
 EDITABLE_FIELDS = [f for f in ADMIN_CONTEST_FIELDS if f not in READ_ONLY_FIELDS]
@@ -63,6 +63,7 @@ class KstDateTimeField(serializers.DateTimeField):
 class AdminContestSerializer(serializers.ModelSerializer):
     submission_deadline = KstDateTimeField()
     apply_deadline = KstDateTimeField(required=False, allow_null=True)
+    apply_start_at = KstDateTimeField(required=False, allow_null=True)
     is_closed = serializers.SerializerMethodField()
 
     class Meta:
@@ -72,6 +73,23 @@ class AdminContestSerializer(serializers.ModelSerializer):
 
     def get_is_closed(self, obj):
         return obj.submission_deadline < timezone.now()
+
+    def validate(self, attrs):
+        # A PATCH may send one date only: merge with the stored values first.
+        def current(name):
+            if name in attrs:
+                return attrs[name]
+            return getattr(self.instance, name, None) if self.instance is not None else None
+
+        start = current('apply_start_at')
+        if start is not None:
+            closes = current('apply_deadline') or current('submission_deadline')
+            if closes is not None and start >= closes:
+                raise serializers.ValidationError({'apply_start_at': serializers.ErrorDetail(
+                    'Application start must be before the application deadline.',
+                    code='apply_start_after_deadline',
+                )})
+        return attrs
 
 
 def _validation_error_body(exc):
