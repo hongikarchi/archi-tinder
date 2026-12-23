@@ -20,9 +20,12 @@ function throwIfVerifyRequired(err) {
   }
 }
 
-/** GET contests/ → { results: [Contest] } (published, not past submission, soonest first). */
+/**
+ * GET contests/?include_closed=1 → { results: [Contest] }: open contests
+ * (soonest first, cap 100) followed by closed ones (latest closed first, cap 50).
+ */
 export async function listContests() {
-  return await callApi('GET', '/contests/')
+  return await callApi('GET', '/contests/?include_closed=1')
 }
 
 /** GET contests/<id>/ → Contest. 404 for hidden / pending / missing rows. */

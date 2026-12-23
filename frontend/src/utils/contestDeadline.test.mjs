@@ -14,6 +14,13 @@ import {
   isoToKstInputValue,
   kstInputValueToIso,
   deadlineReminderCopy,
+  contestStatus,
+  contestScheduleDate,
+  contestDday,
+  isNewContest,
+  groupContestsByTab,
+  resolveContestTab,
+  formatKstShortDate,
 } from './contestDeadline.ts'
 
 const d = s => new Date(s)
@@ -220,5 +227,121 @@ describe('deadlineReminderCopy — inbox copy from the reminder payload (#488)',
     assert.deepEqual(deadlineReminderCopy({ kind: 'deadline', stage: 3 }), { key: 'contestDeadline' })
     assert.deepEqual(deadlineReminderCopy({ kind: 'other', stage: 1, days_left: 0 }), { key: 'contestDeadline' })
     assert.deepEqual(deadlineReminderCopy(null), { key: 'contestDeadline' })
+  })
+})
+
+
+// ── List tabs ───────────────────────────────────────────────────────────
+// now = 2026-12-17 12:00 KST
+const NOW = d('2026-12-17T12:00:00+09:00')
+const c = (o) => ({ id: 1, submission_deadline: '2027-03-01T18:00:00+09:00', ...o })
+
+describe('contestStatus', () => {
+  test('D-7 is soon, D-8 is open (KST calendar days)', () => {
+    assert.equal(contestStatus(c({ submission_deadline: '2026-12-24T00:30:00+09:00' }), NOW), 'soon')
+    assert.equal(contestStatus(c({ submission_deadline: '2026-12-24T23:59:00+09:00' }), NOW), 'soon')
+    assert.equal(contestStatus(c({ submission_deadline: '2026-12-25T00:00:00+09:00' }), NOW), 'open')
+  })
+
+  test('D-DAY is soon until the instant passes, then closed', () => {
+    const contest = c({ submission_deadline: '2026-12-17T18:00:00+09:00' })
+    assert.equal(contestStatus(contest, NOW), 'soon')
+    assert.equal(contestStatus(contest, d('2026-12-17T17:59:59+09:00')), 'soon')
+    assert.equal(contestStatus(contest, d('2026-12-17T18:00:00+09:00')), 'closed')
+    assert.equal(contestStatus(contest, d('2026-12-17T18:00:01+09:00')), 'closed')
+  })
+
+  test('a passed apply deadline closes it even with submission still open', () => {
+    const contest = c({ apply_deadline: '2026-12-10T18:00:00+09:00' })
+    assert.equal(contestStatus(contest, NOW), 'closed')
+    assert.deepEqual(contestScheduleDate(contest, NOW), { kind: 'apply', at: d('2026-12-10T18:00:00+09:00') })
+  })
+
+  test('apply_start_at just before / just after', () => {
+    const contest = c({ apply_start_at: '2026-12-17T12:00:00+09:00' })
+    assert.equal(contestStatus(contest, d('2026-12-17T11:59:59+09:00')), 'upcoming')
+    assert.equal(contestStatus(contest, NOW), 'open')
+  })
+
+  test('closed wins over upcoming; upcoming wins over soon', () => {
+    assert.equal(contestStatus(c({ apply_start_at: '2027-01-01T00:00:00+09:00', submission_deadline: '2026-12-01T00:00:00+09:00' }), NOW), 'closed')
+    assert.equal(contestStatus(c({ apply_start_at: '2026-12-18T00:00:00+09:00', submission_deadline: '2026-12-20T00:00:00+09:00' }), NOW), 'upcoming')
+  })
+
+  test('soon follows the nearest deadline (apply first)', () => {
+    assert.equal(contestStatus(c({ apply_deadline: '2026-12-20T18:00:00+09:00' }), NOW), 'soon')
+  })
+})
+
+describe('contestScheduleDate / contestDday', () => {
+  test('upcoming counts to apply_start_at', () => {
+    const contest = c({ apply_start_at: '2026-12-31T09:00:00+09:00' })
+    assert.equal(contestScheduleDate(contest, NOW).kind, 'start')
+    assert.equal(contestDday(contest, NOW), 14)
+  })
+  test('open counts to the nearest deadline', () => {
+    const contest = c({ apply_deadline: '2027-01-04T23:59:00+09:00', submission_deadline: '2027-01-11T23:59:00+09:00' })
+    assert.equal(contestScheduleDate(contest, NOW).kind, 'apply')
+    assert.equal(contestDday(contest, NOW), 18)
+  })
+  test('closed by submission is "ended" and has no D-n', () => {
+    const contest = c({ submission_deadline: '2026-12-02T15:00:00+09:00' })
+    assert.equal(contestScheduleDate(contest, NOW).kind, 'ended')
+    assert.equal(contestDday(contest, NOW), null)
+  })
+  test('D-DAY is 0', () => {
+    assert.equal(contestDday(c({ submission_deadline: '2026-12-17T23:00:00+09:00' }), NOW), 0)
+  })
+})
+
+describe('isNewContest', () => {
+  test('7-day window boundary', () => {
+    assert.equal(isNewContest(c({ published_at: '2026-12-10T12:00:00+09:00' }), NOW), true)
+    assert.equal(isNewContest(c({ published_at: '2026-12-10T11:59:59+09:00' }), NOW), false)
+    assert.equal(isNewContest(c({ published_at: null }), NOW), false)
+  })
+  test('closed contests are never new', () => {
+    assert.equal(isNewContest(c({ published_at: '2026-12-16T00:00:00+09:00', submission_deadline: '2026-12-16T12:00:00+09:00' }), NOW), false)
+  })
+})
+
+describe('groupContestsByTab', () => {
+  const rows = [
+    { id: 1, submission_deadline: '2027-01-30T00:00:00+09:00', published_at: '2026-12-15T00:00:00+09:00' },
+    { id: 2, submission_deadline: '2026-12-20T00:00:00+09:00', published_at: '2026-12-16T00:00:00+09:00' },
+    { id: 3, submission_deadline: '2027-02-01T00:00:00+09:00', apply_start_at: '2027-01-05T00:00:00+09:00', published_at: '2026-11-01T00:00:00+09:00' },
+    { id: 4, submission_deadline: '2027-02-01T00:00:00+09:00', apply_start_at: '2026-12-30T00:00:00+09:00', published_at: '2026-11-01T00:00:00+09:00' },
+    { id: 5, submission_deadline: '2026-12-01T00:00:00+09:00', published_at: '2026-11-01T00:00:00+09:00' },
+    { id: 6, submission_deadline: '2027-02-01T00:00:00+09:00', apply_deadline: '2026-12-15T00:00:00+09:00', published_at: '2026-11-01T00:00:00+09:00' },
+  ]
+  const g = groupContestsByTab(rows, NOW)
+  const ids = (list) => list.map(r => r.id)
+  test('new: latest published first, also listed in its status tab', () => {
+    assert.deepEqual(ids(g.new), [2, 1])
+  })
+  test('open: soon + open by nearest deadline', () => {
+    assert.deepEqual(ids(g.open), [2, 1])
+  })
+  test('upcoming: earliest start first', () => {
+    assert.deepEqual(ids(g.upcoming), [4, 3])
+  })
+  test('closed: most recently closed first (apply-closed uses its apply deadline)', () => {
+    assert.deepEqual(ids(g.closed), [6, 5])
+  })
+})
+
+describe('resolveContestTab', () => {
+  test('valid param wins, else new, else open when new is empty', () => {
+    assert.equal(resolveContestTab('closed', 0), 'closed')
+    assert.equal(resolveContestTab('bogus', 2), 'new')
+    assert.equal(resolveContestTab(null, 0), 'open')
+  })
+})
+
+describe('formatKstShortDate', () => {
+  test('ko / en, KST date', () => {
+    assert.equal(formatKstShortDate('2026-12-28T00:30:00+09:00', 'ko'), '12.28 (월)')
+    assert.equal(formatKstShortDate('2026-12-27T15:30:00Z', 'ko'), '12.28 (월)')
+    assert.equal(formatKstShortDate('2027-01-04T23:59:00+09:00', 'en'), 'Jan 4 (Mon)')
   })
 })

@@ -1,7 +1,7 @@
-/* CompetitionListPage — 공모전 목록
-   레이아웃은 PeopleDiscoveryPage 와 같은 뷰포트 락 체인을 따른다:
-   .page(height) > .content(flex:1, min-height:0, overflow-y:auto)
-   상단 구조: PageTopControls + PageLogoHeader + SocialSegment (공유 chrome). */
+/* CompetitionListPage — 공모전 목록 (탭 + 표)
+   뷰포트 락 체인: .page(height) > .viewport(flex:1, min-height:0) > .panel(overflow-y:auto).
+   상단 구조: PageTopControls + PageLogoHeader + SocialSegment (공유 chrome).
+   탭 줄과 머리글 띠는 스크롤 밖에 있어 제자리에 머물고, 아래 패널만 움직인다. */
 
 .page {
   height: var(--page-height);
@@ -9,6 +9,9 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
+  /* Grey band / closed badge: a neutral tint of the text color (theme-safe;
+     ayu-light's --color-surface family leans yellow). */
+  --contest-neutral-bg: color-mix(in srgb, var(--color-text) 4%, var(--color-bg));
 }
 
 /* Header — PageLogoHeader slot only (matches PeopleDiscoveryPage .header). */
@@ -18,77 +21,247 @@
   z-index: 10;
 }
 
-.content {
+/* ── Tabs ─────────────────────────────────────────────────────────────── */
+.tabsRow {
+  flex-shrink: 0;
+  width: 100%;
+  max-width: 960px;
+  margin: 12px auto 0;
+}
+
+.tabs {
+  width: 100%;
+}
+
+/* ── Header band + rows share one grid ────────────────────────────────── */
+.band {
+  flex-shrink: 0;
+  width: 100%;
+  max-width: 960px;
+  margin: 12px auto 0;
+  background: var(--contest-neutral-bg);
+}
+
+.bandInner,
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 76px;
+  column-gap: 12px;
+  align-items: center;
+  padding: 0 16px;
+}
+
+.bandInner {
+  height: 36px;
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-medium);
+  color: var(--color-text-muted);
+}
+
+.bandStatus {
+  text-align: center;
+}
+
+/* ── Swipe viewport ───────────────────────────────────────────────────── */
+.viewport {
   flex: 1;
   min-height: 0;
+  overflow: hidden;
+  /* Vertical scroll stays native; horizontal moves are the tab swipe. */
+  touch-action: pan-y;
+}
+
+.track {
+  display: flex;
+  height: 100%;
+  transition: transform var(--motion-normal) var(--motion-ease);
+}
+
+.track.dragging {
+  transition: none;
+  user-select: none;
+}
+
+.panel {
+  flex: 0 0 100%;
+  min-width: 0;
+  height: 100%;
   overflow-y: auto;
-  padding: 16px 0 var(--tabbar-clearance);
+  /* Each panel is its own scroll container, so it needs pan-y itself
+     (the viewport's value does not carry into a scroller). */
+  touch-action: pan-y;
+  scrollbar-gutter: stable both-edges;
+  padding-bottom: var(--tabbar-clearance);
+  box-sizing: border-box;
 }
 
 .list {
   list-style: none;
   margin: 0 auto;
-  padding: 0 20px;
-  max-width: 560px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
+  padding: 0;
+  max-width: 960px;
 }
 
-/* Text surface card (radius-md per DESIGN.md §3.1 — not a photo tile). */
-.card {
+/* ── Row ──────────────────────────────────────────────────────────────── */
+.row {
+  padding-top: 14px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--color-border-soft);
+  color: inherit;
+  text-decoration: none;
+  -webkit-user-drag: none;
+  outline: none;
+}
+
+.row:focus-visible {
+  outline: 2px solid var(--accent-1);
+  outline-offset: -2px;
+}
+
+.cellTitle {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding: 14px 16px;
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  color: inherit;
-  text-decoration: none;
-  outline: none;
-  transition:
-    border-color var(--motion-fast) var(--motion-ease),
-    transform var(--motion-normal) var(--motion-ease);
+  min-width: 0;
 }
 
-.card:hover {
-  border-color: var(--accent-1);
-  transform: translateY(-1px);
-}
-
-.card:focus-visible {
-  outline: 2px solid var(--accent-1);
-  outline-offset: 2px;
-}
-
-.cardTitle {
+.title {
   font-size: var(--fs-emphasis);
   font-weight: var(--fw-bold);
   color: var(--color-text);
-  margin: 6px 0 0;
   line-height: 1.35;
   overflow-wrap: anywhere;
 }
 
-.organizer {
-  font-size: var(--fs-caption);
-  color: var(--color-text-muted);
-  margin: 0;
-}
-
 .theme {
-  font-size: var(--fs-body);
-  color: var(--color-text-dim);
-  margin: 2px 0 0;
-  line-height: 1.45;
+  display: none;
 }
 
-.meta {
+.mobileMeta {
   font-size: var(--fs-caption);
   color: var(--color-text-muted);
-  margin: 6px 0 0;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.cellOrganizer,
+.cellSchedule {
+  display: none;
+}
+
+.rowClosed .title {
+  color: var(--color-text-muted);
+}
+
+/* ── Status column ────────────────────────────────────────────────────── */
+.cellStatus {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  text-align: center;
+}
+
+.dday {
+  font-size: var(--fs-heading);
+  font-weight: var(--fw-bold);
   font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  color: var(--color-text);
+  white-space: nowrap;
+}
+
+.ddaySoon {
+  color: var(--accent-1-text);
+}
+
+.badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  border: 1px solid transparent;
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-medium);
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.badge_soon {
+  background: var(--accent-1-fill);
+  color: white;
+}
+
+.badge_open {
+  background: color-mix(in srgb, var(--accent-1) 14%, transparent);
+  color: var(--accent-1-text);
+}
+
+.badge_upcoming {
+  background: var(--color-bg);
+  border-color: var(--accent-1);
+  color: var(--accent-1-text);
+}
+
+.badge_closed {
+  background: var(--contest-neutral-bg);
+  color: var(--color-text-muted);
+}
+
+/* ── PC (≥ 769px) ─────────────────────────────────────────────────────── */
+@media (min-width: 769px) {
+  /* Beat SegmentedControl's .container.fullWidth { width: 100% }. */
+  .tabsRow .tabs {
+    width: 480px;
+    margin-left: auto;
+  }
+
+  .band {
+    margin-top: 16px;
+  }
+
+  .bandInner,
+  .row {
+    grid-template-columns: minmax(0, 1fr) 190px 150px 88px;
+    column-gap: 24px;
+    padding-left: 20px;
+    padding-right: 20px;
+  }
+
+  .bandInner {
+    height: 40px;
+  }
+
+  .row {
+    min-height: 84px;
+    box-sizing: border-box;
+  }
+
+  .theme {
+    display: block;
+    font-size: var(--fs-body);
+    color: var(--color-text-dim);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .mobileMeta {
+    display: none;
+  }
+
+  .cellOrganizer,
+  .cellSchedule {
+    display: block;
+    min-width: 0;
+    font-size: var(--fs-body);
+    color: var(--color-text-muted);
+    overflow-wrap: anywhere;
+  }
+
+  .bandInner .cellOrganizer,
+  .bandInner .cellSchedule {
+    font-size: var(--fs-caption);
+  }
 }
 
 /* Inline error (DESIGN.md §8.9 tier 2) */

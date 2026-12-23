@@ -39,6 +39,14 @@ export interface SegmentedControlProps {
   optionContentStyle?: OptionResolver<React.CSSProperties | undefined>
   highlightClassName?: string
   highlightStyle?: React.CSSProperties
+  /**
+   * Optional live drag position, in options, relative to the selected one
+   * (0.4 = 40% of the way to the next option, -0.4 toward the previous).
+   * While a number, the highlight follows it with no transition; back to
+   * null/undefined, it animates to the selected option. Omitted = unchanged
+   * behavior.
+   */
+  dragOffset?: number | null
   className?: string
   style?: React.CSSProperties
 }
@@ -127,6 +135,7 @@ export default function SegmentedControl({
   optionContentStyle,
   highlightClassName,
   highlightStyle,
+  dragOffset,
   className = '',
   style,
 }: SegmentedControlProps) {
@@ -183,6 +192,39 @@ export default function SegmentedControl({
     hasMountedRef.current = true
   }, [measure, activeIndex])
 
+  // Drag follow (opt-in via `dragOffset`): interpolate toward the neighbor in
+  // the drag direction; past the first/last option just shift by the offset
+  // (the caller damps it). Releasing re-enables the transition so the
+  // highlight animates to the selected option.
+  const [dragRect, setDragRect] = useState<{ x: number; width: number } | null>(null)
+  const draggingRef = useRef(false)
+  useLayoutEffect(() => {
+    if (dragOffset == null) {
+      if (draggingRef.current) {
+        draggingRef.current = false
+        setRect((prev) => (prev ? { ...prev, animate: true } : prev))
+      }
+      setDragRect(null)
+      return
+    }
+    const container = containerRef.current
+    const el = measureRefs.current[activeIndex]
+    if (!container || !el) return
+    draggingRef.current = true
+    const cRect = container.getBoundingClientRect()
+    const a = el.getBoundingClientRect()
+    const ax = a.left - cRect.left - container.clientLeft
+    const neighbor = measureRefs.current[activeIndex + Math.sign(dragOffset)]
+    if (neighbor && dragOffset !== 0) {
+      const n = neighbor.getBoundingClientRect()
+      const nx = n.left - cRect.left - container.clientLeft
+      const f = Math.min(Math.abs(dragOffset), 1)
+      setDragRect({ x: ax + (nx - ax) * f, width: a.width + (n.width - a.width) * f })
+    } else {
+      setDragRect({ x: ax + dragOffset * a.width, width: a.width })
+    }
+  }, [dragOffset, activeIndex, measureRefs])
+
   // Geometry corrections — window resize, web-font load (label reflow), or
   // any option's content box changing size (e.g. a label growing/shrinking
   // on a language switch, which can also shift every LATER option's offset).
@@ -237,9 +279,10 @@ export default function SegmentedControl({
       ? { top: '50%', height: resolvedPillHeight }
       : { top: 0, height: '100%' }
 
+  const shown = dragRect ?? rect
   const highlightTransform = centered
-    ? `translateY(-50%) translateX(${rect ? rect.x : 0}px)`
-    : `translateX(${rect ? rect.x : 0}px)`
+    ? `translateY(-50%) translateX(${shown ? shown.x : 0}px)`
+    : `translateX(${shown ? shown.x : 0}px)`
 
   return (
     <div
@@ -256,14 +299,14 @@ export default function SegmentedControl({
         className={[
           styles.highlight,
           variant === 'underline' ? styles.highlightUnderline : styles.highlightPill,
-          rect && !rect.animate ? styles.noAnimate : '',
+          dragRect || (rect && !rect.animate) ? styles.noAnimate : '',
           highlightClassName,
         ].filter(Boolean).join(' ')}
         style={{
           ...highlightPositionStyle,
           transform: highlightTransform,
-          width: rect ? rect.width : 0,
-          visibility: rect ? 'visible' : 'hidden',
+          width: shown ? shown.width : 0,
+          visibility: shown ? 'visible' : 'hidden',
           ...highlightStyle,
         }}
       />
