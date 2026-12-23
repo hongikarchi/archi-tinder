@@ -108,6 +108,13 @@ class ContestQuerySet(models.QuerySet):
     def bulk_update(self, objs, fields, *args, **kwargs):
         objs = list(objs)
         fields = list(fields)
+        # Each object's in-memory value would be written as is, so a stale
+        # object could clear or reset the first publish time.
+        if 'published_at' in fields:
+            raise ValidationError({'published_at': ValidationError(
+                'bulk_update() must not write published_at.',
+                code='bulk_update_published_at',
+            )})
         for name in URL_FIELDS:
             if name in fields:
                 for obj in objs:
@@ -134,6 +141,8 @@ class ContestQuerySet(models.QuerySet):
                 # expressions are rejected outright below.)
                 if value is None or isinstance(value, str):
                     _validate_url_value(name, value)
+        if not _IN_BULK_UPDATE.get():
+            self._guard_published_at(kwargs)
         if _IN_BULK_UPDATE.get() or ('status' not in kwargs and 'source_url' not in kwargs):
             return super().update(**kwargs)
         for name in ('status', 'source_url'):
@@ -145,12 +154,24 @@ class ContestQuerySet(models.QuerySet):
                 )
         # Check + write in one transaction so the checked rows are the written rows
         # (the DB CHECK constraint backstops the blank-source case under races).
-        if kwargs.get('status') == Contest.STATUS_PUBLISHED and 'published_at' not in kwargs:
-            # First publish time: fill only rows that have none (never overwrite).
-            kwargs['published_at'] = Coalesce(F('published_at'), Value(timezone.now()))
         with transaction.atomic(using=self.db):
             self._check_publish_rule_for_update(kwargs)
             return super().update(**kwargs)
+
+    @staticmethod
+    def _guard_published_at(kwargs):
+        """published_at is never overwritten: a plain value only fills NULL rows.
+
+        Publishing without a value (or with None) fills NULL rows with now.
+        Expressions pass through unchanged.
+        """
+        value = kwargs.get('published_at')
+        if value is None and kwargs.get('status') == Contest.STATUS_PUBLISHED:
+            value = timezone.now()
+        if value is None:
+            kwargs.pop('published_at', None)  # None would only ever clear a value
+        elif not hasattr(value, 'resolve_expression'):
+            kwargs['published_at'] = Coalesce(F('published_at'), Value(value))
 
     def _check_publish_rule_for_update(self, kwargs):
         new_status = kwargs.get('status')

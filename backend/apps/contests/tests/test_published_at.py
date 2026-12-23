@@ -89,6 +89,19 @@ class TestQuerySetUpdate:
         assert _stored(fresh) is not None
         assert _stored(before) == old
 
+    def test_update_explicit_value_never_overwrites(self):
+        old = timezone.now() - timedelta(days=5)
+        c = _saved(status=Contest.STATUS_PUBLISHED, published_at=old)
+        Contest.objects.filter(pk=c.pk).update(published_at=timezone.now())
+        Contest.objects.filter(pk=c.pk).update(published_at=None)
+        Contest.objects.filter(pk=c.pk).update(status=Contest.STATUS_PUBLISHED, published_at=None)
+        assert _stored(c) == old
+
+    def test_update_publish_with_none_still_sets(self):
+        c = _saved()
+        Contest.objects.filter(pk=c.pk).update(status=Contest.STATUS_PUBLISHED, published_at=None)
+        assert _stored(c) is not None
+
     def test_update_non_publish_does_not_set(self):
         c = _saved()
         Contest.objects.filter(pk=c.pk).update(status=Contest.STATUS_HIDDEN)
@@ -134,6 +147,14 @@ class TestBulk:
                 update_fields=['status', 'source_url', 'published_at'],
             )
         assert 'published_at' in exc.value.error_dict
+
+    def test_bulk_update_rejects_published_at(self):
+        c = _saved(status=Contest.STATUS_PUBLISHED)
+        c.published_at = None
+        with pytest.raises(ValidationError) as exc:
+            Contest.objects.bulk_update([c], ['published_at'])
+        assert 'published_at' in exc.value.error_dict
+        assert _stored(c) is not None
 
     def test_bulk_update_publish_sets_and_keeps(self):
         old = timezone.now() - timedelta(days=5)
