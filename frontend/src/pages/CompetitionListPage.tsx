@@ -13,7 +13,7 @@
  * (PageTopControls + PageLogoHeader + SocialSegment).
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import type { PointerEvent as ReactPointerEvent, MouseEvent as ReactMouseEvent } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useTranslation } from '../i18n/index.ts'
@@ -43,10 +43,12 @@ const EDGE_IGNORE_PX = 24    // iOS Safari back-swipe zone
 const COMMIT_RATIO = 0.2     // share of the width that switches the tab
 const EDGE_DAMP = 0.25       // resistance past the first / last tab
 const EDGE_MAX_PX = 40
+const SUPPRESS_CLICK_MS = 400  // the click a drag release may still produce
 
 type Gesture = { id: number; x: number; y: number; mode: 'pending' | 'drag' }
 
-function ContestRow({ contest, now, tab }) {
+// Memoized: the page re-renders on every drag move, the rows do not need to.
+const ContestRow = memo(function ContestRow({ contest, now, tab }: { contest: any; now: Date; tab: ContestTab }) {
   const { t, language } = useTranslation()
   const status = contestStatus(contest, now)
   const when = contestScheduleDate(contest, now)
@@ -82,7 +84,7 @@ function ContestRow({ contest, now, tab }) {
       </Link>
     </li>
   )
-}
+})
 
 function SkeletonRows() {
   return (
@@ -190,8 +192,10 @@ export default function CompetitionListPage({ onLogout }) {
     if (!g || g.id !== e.pointerId) return
     gestureRef.current = null
     if (g.mode !== 'drag') return
-    // A drag never doubles as a tap on the row under the finger.
+    // A drag never doubles as a tap on the row under the finger. Cleared on
+    // its own too, so a later keyboard Enter is never swallowed.
     suppressClickRef.current = true
+    window.setTimeout(() => { suppressClickRef.current = false }, SUPPRESS_CLICK_MS)
     const dx = e.clientX - g.x
     const width = viewportRef.current?.clientWidth || 1
     if (!cancelled && Math.abs(dx) >= width * COMMIT_RATIO) {
