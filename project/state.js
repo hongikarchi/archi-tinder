@@ -23,11 +23,18 @@
 window.PROJECT_STATE = {
   meta: {
     name: 'ArchiTinder — Make Web',
-    updatedAt: '2026-12-23 21:15 KST',
-    head: 'ca9a473',
-    branch: 'feature/sns-contest-tabs-api',
+    updatedAt: '2026-12-23 22:18 KST',
+    head: 'd1a028f',
+    branch: 'feature/sns-contest-tabs-ui',
   },
   done: [
+    {
+      id: 'PR #522',
+      title: 'feat(contests): apply_start_at + published_at, include_closed list param',
+      completedAt: '2026-12-23',
+      prs: [522],
+      note: '',
+    },
     {
       id: 'PR #521',
       title: 'feat(tabbar): search tab first; land on /search after login',
@@ -75,13 +82,6 @@ window.PROJECT_STATE = {
       title: 'fix(messaging): per-user block seq; unread skips legacy system rows',
       completedAt: '2026-11-28',
       prs: [510],
-      note: '',
-    },
-    {
-      id: 'PR #507',
-      title: 'fix(design): PR1 mobile a11y tokens — contrast, 16px inputs, min caption size',
-      completedAt: '2026-11-28',
-      prs: [507],
       note: '',
     },
   ],
@@ -585,6 +585,13 @@ window.PROJECT_STATE = {
   },
   prs: [
     {
+      number: 522,
+      title: 'feat(contests): apply_start_at + published_at, include_closed list param',
+      mergedAt: '2026-12-23T12:57:11Z',
+      mergedAtKST: '2026-12-23 21:57 KST',
+      sha: 'd1a028f',
+    },
+    {
       number: 521,
       title: 'feat(tabbar): search tab first; land on /search after login',
       mergedAt: '2026-12-23T11:06:28Z',
@@ -632,13 +639,6 @@ window.PROJECT_STATE = {
       mergedAt: '2026-11-27T23:22:55Z',
       mergedAtKST: '2026-11-28 08:22 KST',
       sha: '68a5c31',
-    },
-    {
-      number: 507,
-      title: 'fix(design): PR1 mobile a11y tokens — contrast, 16px inputs, min caption size',
-      mergedAt: '2026-11-27T23:24:09Z',
-      mergedAtKST: '2026-11-28 08:24 KST',
-      sha: 'ccf95cf',
     },
   ],
   agents: [
