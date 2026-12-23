@@ -55,7 +55,7 @@ export default function OnboardingPage() {
         if (cancelled) return
         if (me && me.onboarding_required === false) {
           sessionStorage.removeItem(ONBOARDING_FLAG_KEY)
-          navigate('/discovery', { replace: true })
+          navigate('/search', { replace: true })
           return
         }
         const h = me?.handle || ''
@@ -126,12 +126,12 @@ export default function OnboardingPage() {
       })
       sessionStorage.removeItem(ONBOARDING_FLAG_KEY)
       localStorage.setItem('archithon_show_tutorial', '1')
-      navigate('/discovery', { replace: true })
+      navigate('/search', { replace: true })
     } catch (err) {
       const d = err?.data
       if (d?.detail === 'already_onboarded') {
         sessionStorage.removeItem(ONBOARDING_FLAG_KEY)
-        navigate('/discovery', { replace: true })
+        navigate('/search', { replace: true })
         return
       }
       setError(d?.message || err?.message || t('onboarding.failed'))
