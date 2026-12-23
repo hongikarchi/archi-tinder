@@ -1231,7 +1231,7 @@ export default function App() {
             <MainLayout {...sharedLayoutProps} />
           </ProtectedRoute>
         }>
-          <Route index element={<Navigate to="/discovery" replace />} />
+          <Route index element={<Navigate to="/search" replace />} />
           <Route path="discovery" element={<DiscoveryPage showToast={setGlobalToast} onLogout={handleLogout} />} />
           <Route path="search" element={
             <TasteStartPage

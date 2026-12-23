@@ -232,8 +232,8 @@ export default function TabBar() {
   }, [compact])
 
   const tabs = [
-    { id: 'discovery', labelKey: 'tabbar.discovery', path: '/discovery' },
     { id: 'swipe',     labelKey: 'tabbar.taste',     path: '/search' },
+    { id: 'discovery', labelKey: 'tabbar.discovery', path: '/discovery' },
     { id: 'social',    labelKey: 'tabbar.social',    path: '/people' },
     ...(messagingEnabled
       ? [{ id: 'messages', labelKey: 'tabbar.messages', path: '/messages' }]
