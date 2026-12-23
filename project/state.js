@@ -23,11 +23,18 @@
 window.PROJECT_STATE = {
   meta: {
     name: 'ArchiTinder — Make Web',
-    updatedAt: '2026-12-17 20:03 KST',
-    head: '871fd97',
-    branch: 'feature/sns-contest-fixes',
+    updatedAt: '2026-12-23 19:59 KST',
+    head: '6ec46e1',
+    branch: 'feature/sns-tabbar-search-first',
   },
   done: [
+    {
+      id: 'PR #520',
+      title: 'fix(contests): reminder copy follows real days left; upsert publish-pair guard',
+      completedAt: '2026-12-17',
+      prs: [520],
+      note: '',
+    },
     {
       id: 'PR #519',
       title: 'perf(cardpass): faster promote/swipe, accurate report pipeline, safer exit paths',
@@ -75,13 +82,6 @@ window.PROJECT_STATE = {
       title: 'feat(SNS-FOLLOW-1): user follow replaces interest request → accept',
       completedAt: '2026-11-22',
       prs: [505],
-      note: '',
-    },
-    {
-      id: 'PR #502',
-      title: 'feat(frontend): migrate src JS/JSX to TypeScript — types only',
-      completedAt: '2026-11-21',
-      prs: [502],
       note: '',
     },
   ],
@@ -408,22 +408,10 @@ window.PROJECT_STATE = {
         issue: 491,
       },
       {
-        id: '#fix(contests): deadline reminder copy w',
-        title: 'fix(contests): deadline reminder copy wrong for D-0 and catch-up runs',
-        note: 'send_contest_deadline_reminders stage 1 covers days_left 0..1, stage 7 covers 2..7 (catch-up). Inbox always renders \'tomorrow\' / \'7 days left\'.',
-        issue: 488,
-      },
-      {
         id: 'FULL-REPORT-UI-5',
         title: '추천 사무소 보조 줄 정보',
         note: '추천 사무소 행의 보조 줄이 첫 건물 이름. 목업은 위치·전문 분야인데 RecommendedArchitectsView 응답에 해당 필드 없음. 백엔드 필드 추가 필요. 또한 백엔드 pytest(test_report_owner_only, test_project_recommendations, test_report_staleness)와 Railway NUM_PROXIES 확인 미완.',
         issue: 482,
-      },
-      {
-        id: '#fix(FULL-CONTEST-2): #466 review follow',
-        title: 'fix(FULL-CONTEST-2): #466 review follow-ups — Korean errors, PATCH lost update, upsert rule gap',
-        note: 'Review follow-ups from #466 (merged 5bf2141). Low severity, verified against PR head.',
-        issue: 473,
       },
       {
         id: '#algo: legacy liked_building_ids pinned ',
@@ -597,6 +585,13 @@ window.PROJECT_STATE = {
   },
   prs: [
     {
+      number: 520,
+      title: 'fix(contests): reminder copy follows real days left; upsert publish-pair guard',
+      mergedAt: '2026-12-17T11:09:02Z',
+      mergedAtKST: '2026-12-17 20:09 KST',
+      sha: '6ec46e1',
+    },
+    {
       number: 519,
       title: 'perf(cardpass): faster promote/swipe, accurate report pipeline, safer exit paths',
       mergedAt: '2026-12-13T04:20:59Z',
@@ -644,13 +639,6 @@ window.PROJECT_STATE = {
       mergedAt: '2026-11-22T00:44:01Z',
       mergedAtKST: '2026-11-22 09:44 KST',
       sha: '6f955f5',
-    },
-    {
-      number: 502,
-      title: 'feat(frontend): migrate src JS/JSX to TypeScript — types only',
-      mergedAt: '2026-11-20T18:40:48Z',
-      mergedAtKST: '2026-11-21 03:40 KST',
-      sha: 'e6c410b',
     },
   ],
   agents: [
