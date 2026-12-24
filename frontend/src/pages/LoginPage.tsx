@@ -83,7 +83,7 @@ export default function LoginPage({ onLogin }) {
       <PageLogoHeader style={{ position: 'absolute', top: 0, left: 0 }} />
       <main style={mainStyle}>
         <section className={styles.cardIn} style={cardStyle} aria-label={t('login.google')}>
-          <h1 style={titleStyle}>ArchiTinder</h1>
+          <h1 style={titleStyle}>Archibe</h1>
           <p style={taglineStyle}>{t('login.tagline')}</p>
 
           <div style={buttonColStyle}>
