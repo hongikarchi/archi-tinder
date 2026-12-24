@@ -276,7 +276,7 @@ export default function UserProfilePage({ onLogout }) {
   useEffect(() => {
     if (!effectiveUserId) {
       setLoading(false)
-      setError('No user ID found.')
+      setError('notFound')
       return
     }
     let cancelled = false
@@ -329,7 +329,7 @@ export default function UserProfilePage({ onLogout }) {
       })
       .catch(err => {
         if (cancelled) return
-        setError(err.message || 'Failed to load profile.')
+        setError(err?.status === 404 ? 'notFound' : 'load')
       })
       .finally(() => {
         if (!cancelled) setLoading(false)
@@ -512,7 +512,7 @@ export default function UserProfilePage({ onLogout }) {
         color: 'var(--color-text-dim)', fontSize: 'var(--fs-body)',
         paddingBottom: 'var(--tabbar-clearance)',
       }}>
-        {error || t('profileB3.profileNotFound')}
+        {t(error === 'load' ? 'profile.loadError' : 'profileB3.profileNotFound')}
       </div>
     )
   }

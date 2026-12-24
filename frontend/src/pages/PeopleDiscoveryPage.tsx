@@ -155,7 +155,7 @@ export default function PeopleDiscoveryPage({ onLogout }) {
       } else if (err.status === 429) {
         setError(t('socialBoard.throttled'))
       } else {
-        setError(err.message || t('socialBoard.feedError'))
+        setError(t('socialBoard.feedError'))
       }
     } finally {
       if (isMounted.current && req === reqRef.current) {
