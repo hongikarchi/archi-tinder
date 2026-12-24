@@ -2,6 +2,8 @@
 # conversion, even when the global Git configuration enables core.autocrlf.
 canonical/divisare_d2_decisions_v1.json -text
 canonical/divisare_partial_text_decisions_v1.json -text
+canonical/divisare_vision_benchmark.py -text whitespace=cr-at-eol
+canonical/image_fingerprint.py -text whitespace=cr-at-eol
 canonical/match_buildings_sequential.py -text whitespace=cr-at-eol
 canonical/match_phash_check.py -text whitespace=cr-at-eol
 canonical/vnext_country_norm.py -text whitespace=cr-at-eol
