@@ -103,13 +103,6 @@
   cursor: pointer;
 }
 .ownerLink:hover .ownerName { text-decoration: underline; }
-.avatar {
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  object-fit: cover;
-  background: var(--color-surface-2);
-}
 
 /* ── Tools row (actionsSlot) ────────────────────────────────────────────── */
 .tools { display: flex; align-items: center; gap: 10px; }
