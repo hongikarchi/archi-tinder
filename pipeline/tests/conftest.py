@@ -24,6 +24,43 @@ HOLDOUT_N100_PROBED = (
 HOLDOUT_GOLD_N50 = REVIEW / "divisare_vision_axes_holdout_gold_n50_v1.json"
 HOLDOUT_N50 = REVIEW / "divisare_vision_axes_holdout_n50_candidates_v1_1.json"
 PRIOR_PROBED = REVIEW / "divisare_vision_gold_candidates_v1_2_probed.json"
+ENRICHMENT = ROOT / "data" / "enrichment"
+REPORTS = ROOT / "data" / "reports"
+N100_DB = ENRICHMENT / "vnext_identity_n100_v1.db"
+N100_CHAIN = (
+    N100_DB,
+    REPORTS / "vnext_identity_n100_v1_manifest.json",
+    REPORTS / "vnext_identity_n100_v1_adjudication_locked.json",
+)
+CANDIDATES_V2_DB = ENRICHMENT / "vnext_identity_candidates_v2.db"
+PROBE_V1_DB = ENRICHMENT / "vnext_identity_instrument_probe_v1.db"
+PROBE_V2_DB = ENRICHMENT / "vnext_identity_instrument_probe_v2.db"
+V2_PROBE_DB = ENRICHMENT / "vnext_identity_instrument_v2_probe_v1.db"
+PROBE_V1_INPUTS = (
+    PROBE_V1_DB,
+    REPORTS / "vnext_identity_instrument_probe_v1_report.json",
+    REPORTS / "vnext_identity_instrument_probe_v1_manifest.json",
+    REPORTS / "vnext_identity_instrument_probe_v1_sample_manifest.json",
+    REPORTS / "vnext_identity_instrument_probe_v1_fetch_manifest.json",
+    REPORTS / "vnext_identity_instrument_probe_v1_fetch_cap_correction.json",
+    REPORTS / "vnext_identity_instrument_probe_v1_adjudication_locked.json",
+)
+V21_PROBE_INPUTS = (
+    N100_DB,
+    V2_PROBE_DB,
+    REPORTS / "vnext_identity_instrument_v2_probe_v1_report.json",
+    REPORTS / "vnext_identity_instrument_v2_probe_v1_manifest.json",
+    REPORTS / "vnext_identity_instrument_v2_probe_v1_final_validation_v4.json",
+)
+V21_REPAIR_INPUTS = (
+    N100_DB,
+    PROBE_V1_DB,
+    PROBE_V2_DB,
+    V2_PROBE_DB,
+    REPORTS / "vnext_identity_instrument_probe_v2_sample_manifest.json",
+    REPORTS / "vnext_identity_instrument_probe_v2_fetch_manifest.json",
+    REPORTS / "vnext_identity_instrument_probe_v2_fetch_report.json",
+)
 
 
 _REQUIREMENTS: dict[tuple[str, str], tuple[Path, ...]] = {
@@ -115,6 +152,54 @@ _REQUIREMENTS: dict[tuple[str, str], tuple[Path, ...]] = {
         "test_divisare_vision_axes_review_inputs.py",
         "test_no_clobber_preserves_existing_directory_without_fetch",
     ): (AXES_DEV_N50,),
+    (
+        "test_vnext_identity_instrument_v21_probe.py",
+        "test_stage_a_b_exact_210_105_102_replay_and_immutable_rows",
+    ): (N100_DB,),
+    (
+        "test_vnext_identity_instrument_v21_probe.py",
+        "test_full_temp_workflow_blindness_state_gate_and_recovery",
+    ): V21_PROBE_INPUTS,
+    (
+        "test_vnext_identity_instrument_v21_probe.py",
+        "test_quota_at_or_below_twenty_is_sticky",
+    ): V21_PROBE_INPUTS,
+    (
+        "test_vnext_identity_instrument_v21_probe_validator.py",
+        "test_real_n100_replay_is_102_of_105_with_three_frozen_mismatches",
+    ): (N100_DB,),
+    (
+        "test_vnext_identity_wp24.py",
+        "test_regression_gold_derives_exact_33_frozen_cases_without_drafts",
+    ): N100_CHAIN,
+    (
+        "test_vnext_identity_instrument_v21_probe_repair_validator.py",
+        "test_real_repair_source_is_exact_failed_17_only",
+    ): (PROBE_V1_DB, PROBE_V2_DB),
+    (
+        "test_vnext_identity_instrument_v21_probe_repair_validator.py",
+        "test_source_delta_tamper_is_rejected",
+    ): (PROBE_V1_DB, PROBE_V2_DB),
+    (
+        "test_vnext_identity_instrument_v21_probe_repair_validator.py",
+        "test_source_delta_rejects_success_change_and_failed_identity_change",
+    ): (PROBE_V1_DB, PROBE_V2_DB),
+    (
+        "test_vnext_identity_instrument_v21_probe_repair.py",
+        "test_initialize_is_recoverable_after_criteria_freeze",
+    ): V21_REPAIR_INPUTS,
+    (
+        "test_vnext_identity_instrument_v2_probe_validator.py",
+        "test_wp26_authoritative_48_row_packet_binding_sha",
+    ): PROBE_V1_INPUTS,
+    (
+        "test_vnext_identity_instrument_v2_probe_validator.py",
+        "test_wp26_visual_inventory_sha_and_total_bytes",
+    ): PROBE_V1_INPUTS,
+    (
+        "test_vnext_identity_wp22.py",
+        "test_v2_artifact_pin_is_immutable",
+    ): (CANDIDATES_V2_DB,),
 }
 
 
@@ -131,6 +216,9 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
             relative = ", ".join(str(path.relative_to(ROOT)) for path in missing)
             item.add_marker(
                 pytest.mark.skip(
-                    reason=f"requires exact gitignored production artifact(s): {relative}"
+                    reason=(
+                        "requires exact gitignored production artifact(s), "
+                        f"kept on the office PC: {relative}"
+                    )
                 )
             )
