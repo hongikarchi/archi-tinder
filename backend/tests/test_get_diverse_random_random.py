@@ -6,7 +6,11 @@ instead uses Python random.sample + a second targeted fetch, with proper orderin
 
 No real DB: connection.cursor is mocked.
 """
+import json
 from unittest.mock import patch, MagicMock
+
+import numpy as np
+import pytest
 
 from apps.recommendation.engine import get_diverse_random
 
@@ -181,3 +185,39 @@ class TestGetDiverseRandomNoOrderByRandom:
             'Expected only one cursor call for empty pool, '
             f'got {conn.cursor.call_count}'
         )
+
+
+def _old_greedy(vecs, n):
+    """Verbatim copy of the previous pure-Python loop (rows -> {'i', '_vec'})."""
+    rows = [{'i': i, '_vec': v} for i, v in enumerate(vecs)]
+    selected = [rows[0]]
+    remaining = rows[1:]
+    while len(selected) < n and remaining:
+        best_idx, best_dist = 0, -1
+        for i, r in enumerate(remaining):
+            min_sim = min(
+                sum(a * b for a, b in zip(r['_vec'], s['_vec']))
+                for s in selected
+            )
+            dist = 1 - min_sim  # cosine distance
+            if dist > best_dist:
+                best_idx, best_dist = i, dist
+        selected.append(remaining.pop(best_idx))
+    return [r['i'] for r in selected]
+
+
+@pytest.mark.parametrize('seed', range(4))
+@pytest.mark.parametrize('count,n', [(1, 3), (6, 10), (30, 10), (60, 12), (20, 1)])
+def test_vectorised_greedy_matches_old_loop(seed, count, n):
+    rng = np.random.default_rng(seed)
+    base = rng.normal(size=(max(count * 2 // 3, 1), 16))
+    base /= np.linalg.norm(base, axis=1, keepdims=True)
+    vecs = base[rng.integers(0, len(base), size=count)].tolist()     # includes duplicates
+    ids = [f'bld_{i:03d}' for i in range(count)]
+    rows = [_build_full_row(b)[:-1] + (json.dumps(v),) for b, v in zip(ids, vecs)]
+    conn = _make_cursor_sequence([(b,) for b in ids], rows)
+    with patch('apps.recommendation.engine.connection', conn), \
+         patch('apps.recommendation.engine._get_available_columns', return_value=_ALL_COLS), \
+         patch('apps.recommendation.engine.random.sample', return_value=ids):
+        result = get_diverse_random(n=n, filters=None)
+    assert [c['canonical_bld_id'] for c in result] == [ids[i] for i in _old_greedy(vecs, n)]

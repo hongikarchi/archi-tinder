@@ -205,26 +205,26 @@ def get_diverse_random(n=10, filters=None):
         return []
 
     # Parse embeddings
-    for row in rows:
-        raw = row['embedding']
-        row['_vec'] = np.fromstring(raw.strip('[]'), sep=',', dtype=np.float64).tolist()
+    vecs = np.array([np.fromstring(row['embedding'].strip('[]'), sep=',', dtype=np.float64)
+                     for row in rows])
 
-    # Greedy farthest-point sampling
-    selected = [rows[0]]
-    remaining = rows[1:]
-    while len(selected) < n and remaining:
-        best_idx, best_dist = 0, -1
-        for i, r in enumerate(remaining):
-            min_sim = min(
-                sum(a * b for a, b in zip(r['_vec'], s['_vec']))
-                for s in selected
-            )
-            dist = 1 - min_sim  # cosine distance
-            if dist > best_dist:
-                best_idx, best_dist = i, dist
-        selected.append(remaining.pop(best_idx))
+    # Greedy farthest-point sampling: each step takes the first remaining row with
+    # the largest 1 - (min similarity to the selected ones). Similarities are
+    # rounded so duplicate embeddings stay exactly tied.
+    selected = [0]
+    available = np.ones(len(rows), dtype=bool)
+    available[0] = False
+    min_sim = np.round(vecs @ vecs[0], 12)
+    while len(selected) < n and available.any():
+        dist = np.where(available, 1.0 - min_sim, -np.inf)
+        best = int(np.argmax(dist))
+        if dist[best] <= -1.0:               # nothing beats -1: first remaining row
+            best = int(np.argmax(available))
+        available[best] = False
+        selected.append(best)
+        min_sim = np.minimum(min_sim, np.round(vecs @ vecs[best], 12))
 
-    return [_row_to_card(r) for r in selected]
+    return [_row_to_card(rows[i]) for i in selected]
 
 
 def get_building_embedding(canonical_bld_id):
