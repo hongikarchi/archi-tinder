@@ -26,16 +26,16 @@ test('the photo being waited for keeps normal priority', () => {
   assert.equal(made[0].fetchPriority, undefined)
 })
 
-test('data saver skips look-ahead only, and does not mark the photo as asked for', async () => {
+test('data saver: a skipped look-ahead reports false, and the photo can still be asked for', async () => {
   connection = { saveData: true }
-  await preloadPhoto('https://a/3')
+  assert.equal(await preloadPhoto('https://a/3'), false)
   assert.equal(made.length, 0)
-  await preloadPhoto('https://a/3', null, { lookAhead: false })
+  assert.equal(await preloadPhoto('https://a/3', null, { lookAhead: false }), true)
   assert.equal(made.length, 1)
 })
 
 test('never rejects: no url, broken photo', async () => {
-  await preloadPhoto(null)
-  await preloadPhoto('https://a/broken')
+  assert.equal(await preloadPhoto(null), false)
+  assert.equal(await preloadPhoto('https://a/broken'), true)
   assert.equal(made.length, 1)
 })

@@ -316,13 +316,17 @@ export default function App() {
     }
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // imagePreloadCache = photos the swipe handler may swap to instantly: ready to paint,
-  // or skipped in data-saver mode (the card then loads its own photo; no spinner path).
+  // imagePreloadCache = photos ready to paint (or failed): the swipe handler swaps
+  // instantly only to those. A look-ahead skipped in data-saver mode is not one.
   function preloadImage(card, { lookAhead = true } = {}) {
     const url = card?.image_url
     if (!url || imagePreloadCache.current.has(url)) return Promise.resolve()
-    return preloadPhoto(url, card.image_srcset, { lookAhead }).then(() => { imagePreloadCache.current.add(url) })
+    return preloadPhoto(url, card.image_srcset, { lookAhead }).then(asked => { if (asked) imagePreloadCache.current.add(url) })
   }
+
+  // The next card is mounted under the top one, so its photo loads in data-saver
+  // mode too; track it, or every swipe there would take the slow path.
+  useEffect(() => { preloadImage(prefetchCard, { lookAhead: false }) }, [prefetchCard]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Populate frontend card state from a session state or start response.
   // RESUME path only: restore keepExploringChosen from backend progress so a
