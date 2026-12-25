@@ -1,0 +1,125 @@
+# The server image of the AWS move with everything around it stood in for, on one PC.
+# Commands and results: docs/research/2026-12-aws-image.md. Nothing here reaches the internet:
+# only the CloudFront stand-in is on a second network, published on this PC alone.
+name: archi-image
+
+networks:
+  default: {internal: true}
+  front: {}
+
+x-env: &env
+  DJANGO_SECRET_KEY: local-image-check-only-secret-key-longer-than-fifty-characters
+  DJANGO_DEBUG: 'False'
+  ALLOWED_HOSTS: api,api-amd64,api-arm64,api-long
+  DB_SSLMODE: disable
+  DB_HOST: source-db
+  DB_NAME: user_data
+  DB_USER: make_web_app
+  DB_PASSWORD: local
+  DB_POOL_MAX_SIZE: '6'
+  BUILDINGS_DB_SSLMODE: disable
+  BUILDINGS_DB_HOST: source-db
+  BUILDINGS_DB_NAME: archi_data
+  BUILDINGS_DB_USER: make_web
+  BUILDINGS_DB_PASSWORD: local
+  R2_ENDPOINT_URL: http://source-files:8333
+  R2_REGION: ap-northeast-2
+  R2_ACCESS_KEY_ID: local
+  R2_SECRET_ACCESS_KEY: local-secret
+  R2_AVATAR_BUCKET: avatars
+  R2_WORKS_BUCKET: works
+  AVATAR_PUBLIC_BASE_URL: https://pictures.example.com
+  WORKS_PUBLIC_BASE_URL: https://pictures.example.com
+  REDIS_URL: redis://redis:6379/3
+  LLM_PROVIDER: openai
+  OPENAI_TEXT_MODEL: gpt-5.4-mini
+  OPENAI_STRICT_SCHEMA: 'true'
+  OPENAI_API_KEY: stub
+  GEMINI_API_KEY: stub
+  OPENAI_BASE_URL: http://stub:9000/v1
+  GOOGLE_GEMINI_BASE_URL: http://stub:9000
+
+x-api: &api
+  depends_on: [source-db, source-files, redis, stub]
+  networks: {default: {}}
+
+services:
+  source-db:   # the rehearsal's image; the scripts there accept only this host name
+    image: aws-move-db:17.12-vector0.8.6
+    command: postgres -c shared_buffers=512MB
+    environment: {POSTGRES_PASSWORD: local, POSTGRES_INITDB_ARGS: --locale=C.UTF-8}
+    healthcheck: {test: [CMD, pg_isready, -h, 127.0.0.1, -U, postgres], interval: 1s, retries: 60}
+    shm_size: 1g
+
+  source-files:   # stands in for S3
+    image: chrislusf/seaweedfs:4.59
+    command: server -dir=/data -s3 -s3.config=/store.json -volume.max=100
+    volumes: ['${REHEARSAL}/backend/aws-move/store.json:/store.json:ro']
+
+  redis:
+    image: redis:7-alpine
+    command: redis-server --maxmemory 128mb --maxmemory-policy allkeys-lru
+
+  stub:   # answers for OpenAI and Gemini, late or wrong on request
+    image: archi-tinder-api:main-amd64
+    platform: linux/amd64
+    command: python /aws-image/stub.py
+    volumes: ['.:/aws-image:ro']
+
+  tools:   # smoke.py and long_calls.py run in here
+    image: archi-tinder-api:main-amd64
+    platform: linux/amd64
+    command: sleep infinity
+    environment: {<<: *env, PYTHONPATH: /app}
+    volumes: ['.:/aws-image:ro']
+
+  seed-roles: &seed
+    profiles: [seed]
+    image: aws-move-tools
+    command: psql -qX -v ON_ERROR_STOP=1 postgresql://postgres@source-db/postgres -f source_init.sql
+    environment: {PGPASSWORD: local}
+    volumes: ['${REHEARSAL}/backend/aws-move:/aws-move:ro', '${REHEARSAL}/pipeline:/pipeline:ro']
+    tmpfs: [/work]
+    depends_on: {source-db: {condition: service_healthy}}
+
+  seed-buildings:
+    <<: *seed
+    command: python3 make_archi_data.py --env rehearsal.env --scale 0.07
+    depends_on: &roles {seed-roles: {condition: service_completed_successfully}}
+
+  seed-people:
+    profiles: [seed]
+    depends_on: *roles
+    image: archi-tinder-api:main-amd64
+    platform: linux/amd64
+    command: sh -c "python manage.py migrate --noinput -v0 && python /make_user_data.py"
+    environment: {<<: *env, DB_USER: neondb_owner, PHOTOS: '0'}
+    volumes: ['${REHEARSAL}/backend/aws-move/make_user_data.py:/make_user_data.py:ro']
+
+  api-arm64:
+    <<: *api
+    image: archi-tinder-api:main-arm64
+    platform: linux/arm64
+    environment: {<<: *env, REDIS_URL: 'redis://redis:6379/0'}
+
+  api-amd64:
+    <<: *api
+    image: archi-tinder-api:main-amd64
+    platform: linux/amd64
+    environment: {<<: *env, REDIS_URL: 'redis://redis:6379/1'}
+
+  api-long:   # only for long_calls.py: enough threads and connections for all cases to wait at the same time
+    <<: *api
+    image: archi-tinder-api:main-amd64
+    platform: linux/amd64
+    command: gunicorn -c gunicorn.conf.py config.wsgi:application --bind 0.0.0.0:8000 --worker-class gthread --workers 1 --threads 60 --timeout 120 --keep-alive 65
+    environment: {<<: *env, REDIS_URL: 'redis://redis:6379/2', DB_POOL_MAX_SIZE: '60'}
+
+  edge:   # stands in for CloudFront
+    image: nginx:1-alpine
+    networks: [default, front]
+    ports: ['127.0.0.1:18080:8080', '127.0.0.1:18030:8030', '127.0.0.1:18120:8120']
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./site.conf:/etc/nginx/site.conf:ro
+      - ${SITE}:/site:ro

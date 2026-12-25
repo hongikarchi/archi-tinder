@@ -15,6 +15,8 @@ Tests cover:
   - ISSUE 1: promote-to-taste reuses the draft Project (single board)
   - ISSUE 2: create_discovery_draft with tz_offset_minutes uses local time
 """
+from datetime import timedelta
+
 import numpy as np
 import pytest
 from unittest.mock import patch, MagicMock
@@ -713,10 +715,11 @@ def test_promote_with_draft_id_uses_that_draft(auth_client, user_profile):
 @pytest.mark.django_db
 def test_promote_without_draft_id_uses_most_recent(auth_client, user_profile):
     """promote-to-taste without draft_id falls back to the most-recent draft."""
-    # Create two drafts; second is more recent (relies on auto_now updated_at).
     # draft1 exists but has no likes — draft2 has likes and is more recent.
-    create_discovery_draft(user_profile)
+    draft1 = create_discovery_draft(user_profile)
     draft2 = create_discovery_draft(user_profile)
+    # Both can land on one clock tick (Windows); equal keys have no defined order.
+    Project.objects.filter(pk=draft1.pk).update(updated_at=draft2.updated_at - timedelta(minutes=1))
     draft2.liked_ids = [{'id': f'bld_{i:06d}', 'intensity': 1.0} for i in range(10)]
     draft2.save(update_fields=['liked_ids'])
 
