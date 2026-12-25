@@ -198,6 +198,30 @@ def test_duplicate_tag_counts_twice(fake):
     assert matching.score_ids([_jp(), _jp()], ['b2']) == {'b2': 2 * _w('country')}
 
 
+# -- publish re-check ---------------------------------------------------------
+def test_unpublished_since_snapshot_is_replaced_by_the_next(fake):
+    assert _ids(matching.top_matches([_jp()], limit=2)) == ['b2', 'b4']
+    fake.unpublished = {'b2'}                   # snapshot still lists it
+    seen = len(fake.calls)
+    assert _ids(matching.top_matches([_jp()], limit=2)) == ['b4', 'b5']
+    assert _ids(matching.ranked_pool([_jp()], limit=2)) == ['b4', 'b5']
+    assert len(fake.calls) == seen              # no tag scan again
+
+
+def test_recheck_continues_past_a_chunk_of_unpublished(fake):
+    fake.ids = [f'x{i:02d}' for i in range(40)]
+    fake.members = {JP: fake.ids}
+    fake.unpublished = set(fake.ids[:15])
+    assert _ids(matching.top_matches([_jp()], limit=3)) == ['x15', 'x16', 'x17']
+    assert [len(c) for c in fake.checks] == [13, 13]
+
+
+def test_recheck_is_one_query_and_can_run_out(fake):
+    fake.unpublished = {'b2', 'b4', 'b5'}
+    assert matching.top_matches([_jp()]) == []
+    assert fake.checks == [['b2', 'b4', 'b5']]
+
+
 # -- cache --------------------------------------------------------------------
 def test_same_tags_issue_no_second_query(fake):
     first = matching.top_matches([_jp()])
@@ -260,8 +284,42 @@ def test_failing_refresh_keeps_snapshot_and_backs_off(fake, clock):
     matching.top_matches([_jp()])
     fake.fail = True
     matching._refresh(clock['started'][0])
+    fake.fail = False
     assert _ids(matching.top_matches([_jp()])) == ['b2', 'b4', 'b5']
     clock['now'] += matching._REFRESH_RETRY - 1
+    matching.top_matches([_jp()])
+    assert len(clock['started']) == 1
+    clock['now'] += 1
+    matching.top_matches([_jp()])
+    assert len(clock['started']) == 2
+
+
+def test_empty_refresh_keeps_snapshot_and_retries_after_a_minute(fake, clock):
+    matching.top_matches([_jp()])
+    clock['now'] += matching._SNAPSHOT_TTL
+    matching.top_matches([_jp()])
+    good, fake.ids = fake.ids, []
+    matching._refresh(clock['started'][0])
+    fake.ids = good
+    assert _ids(matching.top_matches([_jp()])) == ['b2', 'b4', 'b5']
+    assert len(clock['started']) == 1
+    clock['now'] += matching._REFRESH_RETRY
+    matching.top_matches([_jp()])
+    assert len(clock['started']) == 2
+
+
+def test_empty_first_load_is_not_kept(fake):
+    good, fake.ids = fake.ids, []
+    assert matching.top_matches([_jp()]) == []
+    fake.ids = good
+    assert _ids(matching.top_matches([_jp()])) == ['b2', 'b4', 'b5']
+
+
+def test_hung_refresh_is_given_up_on(fake, clock):
+    matching.top_matches([_jp()])
+    clock['now'] += matching._SNAPSHOT_TTL
+    matching.top_matches([_jp()])               # started, never finishes
+    clock['now'] += matching._REFRESH_RETRY + matching._REFRESH_STUCK - 1
     matching.top_matches([_jp()])
     assert len(clock['started']) == 1
     clock['now'] += 1

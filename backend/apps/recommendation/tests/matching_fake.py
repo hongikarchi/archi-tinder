@@ -7,11 +7,15 @@ class FakeBuildings:
     ids      publishable ids, already in tie-break order (the SQL ORDER BY)
     members  {bind parameter: ids} -- a selected expression is true for the ids
              listed under any of its parameters (lists match on their first item)
+
+    Set `unpublished` to ids the publish re-check must reject. Re-checks are
+    recorded in `checks`, the other queries in `calls`.
     """
 
     def __init__(self, ids=(), members=None):
         self.ids, self.members = list(ids), dict(members or {})
-        self.calls, self.fail, self._rows = [], False, []
+        self.calls, self.checks, self.fail, self._rows = [], [], False, []
+        self.unpublished = set()
 
     def cursor(self):
         return self
@@ -32,6 +36,10 @@ class FakeBuildings:
     def execute(self, sql, params):
         if self.fail:
             raise RuntimeError('db down')
+        if 'canonical_bld_id = ANY(%s) AND is_publishable = true' in sql:
+            self.checks.append(list(params[0]))
+            self._rows = [(b,) for b in reversed(params[0]) if b not in self.unpublished]
+            return
         self.calls.append((sql, list(params)))
         if 'ORDER BY' in sql:
             self._rows = [(i,) for i in self.ids]

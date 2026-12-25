@@ -13,12 +13,12 @@ Ordering is deterministic: score DESC, n_sources DESC, confidence_tier
 All values travel as bind parameters; no tag text is formatted into SQL.
 
 Cache (per worker process): a snapshot of the publishable ids in tie-break order
-plus, per tag expression, a bool array of the buildings that satisfy it. SQL runs
-only for the snapshot and for expressions not cached yet; ranking is numpy. The
-snapshot is up to _SNAPSHOT_TTL seconds old (then served while one background
-thread rebuilds it), so a newly published building is not matched until the
-rebuild, and an unpublished one can still be ranked -- it is gated downstream by
-the card and embedding fetches.
+plus, per tag expression, a bool array of the buildings that satisfy it. Tag SQL
+runs only for the snapshot and for expressions not cached yet; ranking is numpy.
+After _SNAPSHOT_TTL seconds the next use still gets the old snapshot while one
+background thread rebuilds it, so a newly published building is not matched until
+then. Unpublished buildings never get out: the picked ids are re-checked by primary
+key on every call (the card and embedding caches downstream do not re-check them).
 """
 import logging
 import re
@@ -161,6 +161,7 @@ def has_want_tags(tags):
 
 _SNAPSHOT_TTL = 1800        # seconds; same staleness as engine._RANDOM_POOL_TTL
 _REFRESH_RETRY = 60          # after a refresh starts, earliest next attempt
+_REFRESH_STUCK = 600         # a refresh still running this long after that is given up on
 _MAX_TAG_SETS = 400          # year ranges are user-chosen, so the cache is bounded
 
 
@@ -225,6 +226,8 @@ def _refresh(old):
         with _lock:
             wanted = {key: entry[:2] for key, entry in old.sets.items()}
         new = _load_snapshot()
+        if not new.ids:
+            raise RuntimeError('no publishable buildings')
         if wanted:
             new.sets = _fetch_sets(new, wanted)
         with _lock:
@@ -245,13 +248,15 @@ def _snapshot():
     snap = _state['snap']
     if snap is None:                                    # first load: synchronous
         new = _load_snapshot()
+        if not new.ids:                                 # not kept: the next call loads again
+            return new
         with _lock:
             if _state['snap'] is None:
                 _state.update(snap=new, next_refresh=time.monotonic() + _SNAPSHOT_TTL)
             return _state['snap']
     with _lock:
         now = time.monotonic()
-        start = not _state['refreshing'] and now >= _state['next_refresh']
+        start = now >= _state['next_refresh'] + (_REFRESH_STUCK if _state['refreshing'] else 0)
         if start:
             _state.update(refreshing=True, next_refresh=now + _REFRESH_RETRY)
     if start:
@@ -309,6 +314,25 @@ def _scores(tags, sets, size):
     return np.round(score, 9) + 0.0
 
 
+_SPARE = 10                  # extra ids per re-check, so a few unpublished ones cost no second query
+
+
+def _first_published(snap, at, limit):
+    """The first `limit` positions of `at` whose building is publishable right now."""
+    out = []
+    for lo in range(0, len(at), limit + _SPARE):
+        chunk = at[lo:lo + limit + _SPARE].tolist()
+        with connections['buildings'].cursor() as cur:
+            cur.execute('SELECT canonical_bld_id FROM canonical_v2_buildings'
+                        ' WHERE canonical_bld_id = ANY(%s) AND is_publishable = true',
+                        [[snap.ids[p] for p in chunk]])
+            live = {row[0] for row in cur.fetchall()}
+        out += [p for p in chunk if snap.ids[p] in live]
+        if len(out) >= limit:
+            break
+    return out[:limit]
+
+
 def _run(tags, exclude_ids, limit):
     scored = scored_tags(tags)
     want_idx = [i for i, t in enumerate(scored) if t.polarity != 'exclude']
@@ -320,11 +344,11 @@ def _run(tags, exclude_ids, limit):
     candidates = np.logical_or.reduce([sets[i] for i in want_idx])
     candidates[[snap.pos[b] for b in exclude_ids if b in snap.pos]] = False
     at = np.flatnonzero(candidates)                     # already in tie-break order
-    at = at[np.argsort(-score[at], kind='stable')][:int(limit)]
+    at = at[np.argsort(-score[at], kind='stable')]
 
     total = len(want_idx)
     out = []
-    for p in at.tolist():
+    for p in _first_published(snap, at, int(limit)):
         matched = [scored[i].key for i in want_idx if sets[i][p]]
         out.append({
             'canonical_bld_id': snap.ids[p],

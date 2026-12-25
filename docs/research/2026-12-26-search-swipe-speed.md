@@ -16,7 +16,7 @@ Question: outside AI calls, is there time to save in our own code, and would Rus
 |---|---|---|---|
 | Recognise (AI excluded) | 92 | 3 | DB: tag match over all buildings |
 | First 3 cards | 94 | 3 | same query again |
-| Create session | 102 | 8 | same query again |
+| Create session | 102 | 12 | same query again |
 | Swipe | 12 | 10 | DB 3, cache and session work 7 |
 | Swipe that refills the pool | 113 | 20 | tag match again |
 | Result | 16 | 15 | DB 8, JSON 8 (255 KB before gzip) |
@@ -50,9 +50,11 @@ numpy, already a dependency, removes 99.9 %. Rust would save under 1 ms more.
   about 2.7 s in the background at start; the refresh every 30 minutes about 2.2 s.
   A new or edited building reaches matching after the first search that follows the
   30 minutes; that search still uses the old sets, and workers can differ until then.
-  An unpublished building is dropped when its card is fetched (`is_publishable` gate).
+  An unpublished building is left out at once: the picked ids are re-checked by primary
+  key on every call (0.13 ms for 3 cards, 0.43 ms for a pool of 150). Fetching the card
+  is not a sufficient gate, because cached cards are returned without a check.
 - `engine.get_diverse_random`: numpy loop.
-- Same output: 294 tag sets on the real rows (top 3, pool of 150, next page, scores of
+- Same output: 309 tag sets on the real rows (top 3, pool of 150, next page, scores of
   given ids, with 0/3/100 excluded) and diverse sampling at 3/10/33/103 were identical.
 
 ## Not measured
