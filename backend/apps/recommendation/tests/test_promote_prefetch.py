@@ -444,7 +444,7 @@ def test_promote_second_check_catches_a_session_created_while_computing(
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize('change', ['likes', 'swiped', 'swipe_event', 'completed', 'old'])
+@pytest.mark.parametrize('change', ['likes', 'dislike_in_pool', 'swiped', 'swipe_event', 'completed', 'old'])
 def test_promote_creates_a_new_session_when_not_a_retry(
         auth_client, user_profile, engine_mocks, change):
     draft = _draft_with_likes(user_profile)
@@ -453,6 +453,9 @@ def test_promote_creates_a_new_session_when_not_a_retry(
     if change == 'likes':
         draft.liked_ids = draft.liked_ids + [{'id': 'bld_000050', 'intensity': 1.0}]
         draft.save(update_fields=['liked_ids'])
+    elif change == 'dislike_in_pool':
+        draft.disliked_ids = [next(b for b in session.pool_ids if b not in SEEDS)]
+        draft.save(update_fields=['disliked_ids'])
     elif change == 'swiped':
         session.current_round += 1
         session.save(update_fields=['current_round'])

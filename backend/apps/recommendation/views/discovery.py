@@ -358,8 +358,11 @@ def _recent_promoted_session(profile, draft, seed_ids):
         .select_related('project')
         .order_by('-created_at')
     )
+    disliked = set(_draft_liked_id_only(list(draft.disliked_ids or []))) if draft else set()
     for session in recent:
         if (session.original_seed_ids == seed_ids
+                # the pool was built without the dislikes: one in it is newer than the session
+                and disliked.isdisjoint(set(session.pool_ids or []) - set(seed_ids))
                 # only promote writes round_offset = seeded likes; unchanged = no swipe
                 and (session.original_filters or {}).get('round_offset') == session.current_round
                 and not session.swipes.exists()):
