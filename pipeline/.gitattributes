@@ -1,0 +1,27 @@
+# These manifests are byte-frozen by tests.  Never apply platform newline
+# conversion, even when the global Git configuration enables core.autocrlf.
+canonical/divisare_d2_decisions_v1.json -text
+canonical/divisare_partial_text_decisions_v1.json -text
+canonical/match_buildings_sequential.py -text whitespace=cr-at-eol
+canonical/match_phash_check.py -text whitespace=cr-at-eol
+canonical/vnext_country_norm.py -text whitespace=cr-at-eol
+canonical/vnext_identity_candidates.py -text whitespace=cr-at-eol
+canonical/vnext_identity_candidates_v2.py -text whitespace=cr-at-eol
+docs/vnext/CONTRACT_GALLERY_SEMANTICS.md -text
+docs/vnext/CONTRACT_IDENTITY.md -text whitespace=cr-at-eol
+docs/vnext/IDENTITY_N100_PROTOCOL.md -text whitespace=cr-at-eol
+docs/vnext/IDENTITY_BAND_PRECISION_PROTOCOL.md -text whitespace=cr-at-eol
+docs/vnext/IDENTITY_INSTRUMENT_PROBE_PROTOCOL.md -text whitespace=cr-at-eol
+docs/vnext/IDENTITY_INSTRUMENT_V2_PROTOCOL.md -text whitespace=cr-at-eol
+docs/vnext/IDENTITY_INSTRUMENT_V21_PROTOCOL.md -text whitespace=-blank-at-eof,cr-at-eol
+.claude/ops/jobs/20260826_vnext_wp23_identity_n100_order.md -text whitespace=cr-at-eol
+.claude/ops/jobs/20260826_vnext_wp24_rule_revision_order.md -text whitespace=cr-at-eol
+.claude/ops/jobs/20260826_vnext_wp25_band_precision_order.md -text whitespace=cr-at-eol
+.claude/ops/jobs/20260827_vnext_wp26_instrument_calibration_order.md -text whitespace=cr-at-eol
+.claude/ops/jobs/20260827_vnext_wp27_instrument_v2_order.md -text whitespace=cr-at-eol
+.claude/ops/jobs/20260827_vnext_wp28_instrument_v21_order.md -text whitespace=cr-at-eol
+.claude/ops/jobs/20260827_vnext_wp28r_packet_repair_order.md -text whitespace=cr-at-eol
+tools/build_strict_canonical.py -text whitespace=cr-at-eol
+tools/canonical_v2_c17_make_web_polish.py -text whitespace=cr-at-eol
+tools/canonical_v2_c21_make_web_polish.py -text whitespace=cr-at-eol
+tools/canonical_v2_c23_final.py -text whitespace=cr-at-eol
