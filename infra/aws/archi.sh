@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ArchiTinder on AWS, from this PC (Git Bash). What to run when: RUN.md. Every command is safe to run again.
+# ArchiTinder on AWS, from Windows (Git Bash) or a Mac as it comes (bash 3.2, BSD tools). What to run when: RUN.md. Every command is safe to run again.
 #   ./archi.sh check                                 may this account do all we need? Run it first
 #   ./archi.sh status
 #   ./archi.sh up   network|data|server|web|all      all = everything, with empty databases, up to a site that
@@ -18,7 +18,7 @@ unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_REGION AWS_D
 REGION=ap-northeast-2
 RECORD=~/.archi-aws   # outside the repository: the account used at the first check
 
-aws() { command aws "$@" | tr -d '\r'; }
+aws() { command aws "$@" | LC_ALL=C tr -d '\r'; }   # C: a Mac's tr stops at half a character, and the server's output may begin with one
 die() { printf 'STOPPED: %s\n' "$*" >&2; exit 1; }
 
 who() {   # first step of every run
@@ -336,7 +336,7 @@ on_server() {   # a command of server/server.sh. Its secrets stay there; what it
     began=$SECONDS
     # base64, because the text passes several programs that each have their own idea of quotes
     command=$(aws ssm send-command --instance-ids "$id" --document-name AWS-RunShellScript --comment "archi: $1" --query Command.CommandId --output text \
-        --parameters "{\"commands\":[\"echo $(base64 -w0 <<<"$line") | base64 -d | bash\"],\"executionTimeout\":[\"21600\"]}")
+        --parameters "{\"commands\":[\"echo $(base64 <<<"$line" | tr -d '\n') | base64 -d | bash\"],\"executionTimeout\":[\"21600\"]}")
     while true; do
         sleep 3
         result=$(aws ssm get-command-invocation --command-id "$command" --instance-id "$id" --query Status --output text 2>&1) || {
@@ -387,6 +387,11 @@ named() {   # the commit to build: the one given, or origin/main
     echo "from $(git log -1 --format='%h %s' "$commit")"
 }
 WORKDIR=
+new_folder() {   # Docker and others are Windows programs under Git Bash: they take /tmp/... for a folder of drive C
+    local folder
+    folder=$(mktemp -d)
+    cygpath -m "$folder" 2>/dev/null || echo "$folder"
+}
 cleanup() { [ -z "$WORKDIR" ] || rm -rf "$WORKDIR"; WORKDIR=; }
 trap cleanup EXIT
 
@@ -402,15 +407,15 @@ push_image() {   # commit. Leaves the image's address in $image of whoever calls
     done
     if aws ecr describe-images --repository-name archi-tinder-api --image-ids "imageTag=${commit:0:12}" >/dev/null 2>&1; then return; fi
     git cat-file -e "$commit:backend/Dockerfile.aws" 2>/dev/null || die 'this commit is older than the move to AWS: it has no backend/Dockerfile.aws'
-    WORKDIR=$(cygpath -m "$(mktemp -d)")   # Docker is a Windows program: it takes /tmp/... for a folder of drive C
+    WORKDIR=$(new_folder)
     trap cleanup EXIT   # again, because in `up all` this runs in the background, where the outer one does not count
-    git -C ../.. archive "$commit" backend | tar x -C "$WORKDIR"   # only what is committed: no .env
+    git -C ../.. archive "$commit" backend | tar -xf - -C "$WORKDIR"   # only what is committed: no .env
     docker buildx build --platform linux/arm64 --load -f "$WORKDIR/backend/Dockerfile.aws" -t "$image" "$WORKDIR/backend"
     # A Docker settings folder of its own, gone afterwards: the 12-hour ECR login does not stay on this PC
     DOCKER_HOST=$(docker context inspect --format '{{.Endpoints.docker.Host}}')
     export DOCKER_HOST DOCKER_CONFIG=$WORKDIR
     # Not `docker login`: it would use the Windows password store, which refuses tokens as long as those after `aws login`
-    printf '{"auths":{"%s":{"auth":"%s"}}}' "$registry" "$(printf 'AWS:%s' "$(aws ecr get-login-password)" | base64 -w0)" >"$WORKDIR/config.json"
+    printf '{"auths":{"%s":{"auth":"%s"}}}' "$registry" "$(printf 'AWS:%s' "$(aws ecr get-login-password)" | base64 | tr -d '\n')" >"$WORKDIR/config.json"
     # Only the image: with its build record beside it, a second push of the same image can leave the tag on that record
     docker push -q --platform linux/arm64 "$image"
     docker rmi "$image" >/dev/null
@@ -449,15 +454,15 @@ deploy_site() {
         [[ $public == *VITE_GOOGLE_CLIENT_ID=* ]] ||
             echo 'NOTE: built without Google sign-in. When GOOGLE_CLIENT_ID is in archi/railway-env: ./archi.sh deploy-api, then deploy-site again'
         [[ $public == *VITE_KAKAO_REST_KEY=* ]] || echo 'NOTE: built without Kakao sign-in: KAKAO_CLIENT_ID is not in archi/railway-env'
-        WORKDIR=$(mktemp -d)
-        git -C ../.. archive "$commit" frontend | tar x -C "$WORKDIR"
+        WORKDIR=$(new_folder)
+        git -C ../.. archive "$commit" frontend | tar -xf - -C "$WORKDIR"
         (
             cd "$WORKDIR/frontend"
             npm ci --no-audit --no-fund --loglevel=error
             # shellcheck disable=SC2086
             env $public VITE_API_BASE_URL=/api/v1 VERCEL_GIT_COMMIT_SHA="$commit" npm run build
         ) | tail -5
-        cd "$(cygpath -m "$WORKDIR")/frontend/dist"
+        cd "$WORKDIR/frontend/dist"
         for kind in $(find assets -type f | sed 's/.*\.//' | sort -u); do   # these names change with their content
             type=$(type_of "$kind")
             aws s3 cp assets "s3://$bucket/assets" --recursive --exclude '*' --include "*.$kind" --content-type "$type" \
@@ -485,5 +490,5 @@ down) one_of "${2-}" ''; who down; down "$2" ;;
 server) [ -n "${2-}" ] || die 'which command? See server/server.sh'; who server; server "${@:2}" ;;
 deploy-api) who deploy; deploy_api "${@:2}" ;;
 deploy-site) who deploy; deploy_site "${2-}" ;;
-*) sed -n '2,/^set/{/^#/p}' archi.sh; exit 1 ;;
+*) sed -n '2,/^set/{/^#/p;}' archi.sh; exit 1 ;;
 esac
