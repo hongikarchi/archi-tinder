@@ -34,6 +34,7 @@ import { shouldRegenerateAfterSession, shouldFetchBoardBeforeReport, isReportKno
 import { createSwipeSettler } from './utils/swipeSettle.ts'
 import { createSettleWait } from './utils/settleWait.ts'
 import { createBoardDiscarder } from './utils/discardableBoard.ts'
+import { seedLoginProjects, mergeSyncedProjects, reentryTargets } from './utils/loginSync.ts'
 import { ONBOARDING_FLAG_KEY } from './utils/onboardingFlag.ts'
 
 // ADMIN-DBCHECK-1 / ADMIN-DASH-1: operator pages under /admin/* — lazy so they
@@ -105,6 +106,11 @@ export default function App() {
     const id = sessionStorage.getItem('archithon_user')
     return JSON.parse(localStorage.getItem(`archithon_projects_${id}`) || '[]')
   })
+
+  // True from login until its project sync ends; the re-entry check waits for it.
+  const [loginSyncing, setLoginSyncing] = useState(false)
+  const loginRunRef = useRef(0) // a sync that outlived its login (logout, re-login) is dropped
+  const loginSyncedRef = useRef(false) // the next re-entry check is the one after a login sync
 
   // VerifyGateModal — shown when guest hits the 3-board limit
   const [verifyGateOpen, setVerifyGateOpen] = useState(false)
@@ -235,19 +241,23 @@ export default function App() {
   //   - is_temp + no finalReport  → auto-delete, only if truly empty (no likes)
   //   - is_temp + has finalReport → surface banner so user can save or discard
   // projects is read from the closure at navigation time (intentional snapshot).
+  // After a login it waits for the project sync, then runs once.
   useEffect(() => {
     if (location.pathname !== '/search') return
-    if (!userId) return
+    if (!userId || loginSyncing) return
 
-    const tempWithReport = projects.find(p => p.isTemp && p.finalReport && p.backendId)
-    projects.filter(p => p.isTemp && !p.finalReport).forEach(discardIfAbandoned)
+    // An analysis may have been started while the sync ran: never clean that one up.
+    const { finished: tempWithReport, abandoned } =
+      reentryTargets(projects, loginSyncedRef.current ? activeProjectId : null)
+    loginSyncedRef.current = false
+    abandoned.forEach(discardIfAbandoned)
 
     setTempCompletedProject(
       tempWithReport
         ? { backendId: tempWithReport.backendId, finalReport: tempWithReport.finalReport, localId: tempWithReport.id }
         : null
     )
-  }, [location.pathname]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [location.pathname, loginSyncing]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // NOTE: Auto-navigate to /result on convergence is intentionally removed.
   // Navigation to the persona report is now opt-in via the backend-emitted
@@ -959,7 +969,9 @@ export default function App() {
     return 'ok'
   }
 
-  async function handleLogin(user) {
+  // mergedGuest: a guest was merged into this account, so the boards on screen
+  // now belong to it.
+  async function handleLogin(user, { mergedGuest = false } = {}) {
     // user may be a string (mock) or an object from backend {user_id, display_name, access, refresh}
     const id = typeof user === 'object' ? (user.user_id || user.id || String(user)) : String(user)
     if (typeof user === 'object' && user.access) {
@@ -977,7 +989,15 @@ export default function App() {
     sessionStorage.removeItem('discovery_deck_v4')
     sessionStorage.removeItem('discovery_seen_ids')
     sessionStorage.removeItem('discovery_continue_after_trigger')
+    const run = ++loginRunRef.current
+    // Load this user's stored list together with the id: the persist effect
+    // would otherwise overwrite it with the previous (empty) list.
+    const stored = JSON.parse(localStorage.getItem(`archithon_projects_${id}`) || '[]')
     setUserId(id)
+    setProjects(prev => seedLoginProjects(stored, mergedGuest ? prev : []))
+    setActiveProjectId(null)
+    setTempCompletedProject(null)
+    setLoginSyncing(true)
     if (typeof user === 'object') {
       hydrate(user.theme, user.font)
       hydrateLanguage(user.language)
@@ -993,6 +1013,7 @@ export default function App() {
       if (backendProjects.length > 0) {
         const allLikedIds = [...new Set(backendProjects.flatMap(p => extractLikedIds(p.liked_ids)))]
         const allCards = await api.getBuildings(allLikedIds)
+        if (run !== loginRunRef.current) return
         const cardMap = Object.fromEntries(allCards.map(c => [c.image_id, c]))
         const mapped = backendProjects.map(p => ({
           id: String(p.project_id),
@@ -1013,26 +1034,23 @@ export default function App() {
           createdAt: p.created_at,
           deckImages: null,
         }))
-        // The list endpoint defers axis_scores (null here) — never clobber a
-        // previously fetched non-null value with that null.
-        setProjects(prev => mapped.map(m => {
-          if (m.axisScores) return m
-          const old = prev.find(p => p.id === m.id)
-          return old?.axisScores ? { ...m, axisScores: old.axisScores } : m
-        }))
-        setActiveProjectId(null)
-        return
+        const activeId = activeProjectIdRef.current
+        setProjects(prev => mergeSyncedProjects(prev, mapped, activeId))
       }
     } catch {
-      // Project sync failed -- falling back to localStorage
+      // Project sync failed -- the list stored on this device stays
+    } finally {
+      if (run === loginRunRef.current) {
+        loginSyncedRef.current = true
+        setLoginSyncing(false)
+      }
     }
-    setProjects(JSON.parse(localStorage.getItem(`archithon_projects_${id}`) || '[]'))
-    setActiveProjectId(localStorage.getItem(`archithon_activeId_${id}`) || null)
   }
 
   function handleLogout() {
     if (loggingOut.current) return
     loggingOut.current = true
+    loginRunRef.current++
     const refresh = localStorage.getItem('archithon_refresh')
     api.logout(refresh)   // blacklists refresh token, clears JWT from localStorage
     // Purge ALL archithon_chat_* keys so stale chat doesn't surface on a shared device.
@@ -1153,7 +1171,11 @@ export default function App() {
     if (!proj || tempDeleteBusyRef.current) return false
     tempDeleteBusyRef.current = true
     try {
-      if (proj.backendId) await api.deleteProject(proj.backendId)
+      if (proj.backendId) {
+        await api.deleteProject(proj.backendId).catch(err => {
+          if (err?.status !== 404) throw err // 404: already deleted on another device
+        })
+      }
       if (proj.localId) {
         setProjects(prev => prev.filter(p => p.id !== proj.localId))
       }
@@ -1358,7 +1380,7 @@ export default function App() {
             if (merged) {
               // Branch 1: guest deleted, merged into existing verified account.
               // Re-run full login flow to re-sync userId, projects, localStorage.
-              if (user) await handleLogin(user)
+              if (user) await handleLogin(user, { mergedGuest: true })
               window.dispatchEvent(new CustomEvent('archithon:verified'))
               setGlobalToast({ message: t('auth.toastVerifiedMerged'), type: 'success' })
               return
