@@ -1,0 +1,126 @@
+Description: ArchiTinder data - PostgreSQL, the photo buckets, passwords, the image repository. Holds what people made.
+Parameters:
+  Protected:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['true', 'false']
+    Description: RDS refuses to be deleted. archi.sh turns it on before anything is copied
+  SiteAddress:
+    Type: String
+    Default: ''
+    Description: https address of the site, known once `web` exists. Browsers may upload photos from there only
+Conditions:
+  HasSite: !Not [!Equals [!Ref SiteAddress, '']]
+Resources:
+  # Passwords are made here and stay here. Without a template around it, each secret is the bare password.
+  AdminPassword:
+    Type: AWS::SecretsManager::Secret
+    Properties: {Name: archi/db-admin, GenerateSecretString: {PasswordLength: 40, ExcludePunctuation: true}}
+  WebPassword:
+    Type: AWS::SecretsManager::Secret
+    Properties: {Name: archi/make-web, GenerateSecretString: {PasswordLength: 40, ExcludePunctuation: true}}
+  WebAppPassword:
+    Type: AWS::SecretsManager::Secret
+    Properties: {Name: archi/make-web-app, GenerateSecretString: {PasswordLength: 40, ExcludePunctuation: true}}
+  LoaderPassword:
+    Type: AWS::SecretsManager::Secret
+    Properties: {Name: archi/make-db-loader, GenerateSecretString: {PasswordLength: 40, ExcludePunctuation: true}}
+
+  DatabaseSubnets:
+    Type: AWS::RDS::DBSubnetGroup
+    Properties:
+      DBSubnetGroupDescription: archi database
+      SubnetIds: !Split [',', !ImportValue archi-database-subnets]
+  DatabaseSettings:
+    Type: AWS::RDS::DBParameterGroup
+    Properties: {Description: archi database, Family: postgres17, Parameters: {rds.force_ssl: '1'}}
+  Database:
+    Type: AWS::RDS::DBInstance
+    DeletionPolicy: Snapshot
+    UpdateReplacePolicy: Snapshot
+    Properties:
+      Engine: postgres
+      EngineVersion: '17.12'
+      AutoMinorVersionUpgrade: false
+      DBInstanceClass: db.t4g.small
+      AllocatedStorage: '20'
+      StorageType: gp3
+      StorageEncrypted: true
+      MasterUsername: archi_admin
+      MasterUserPassword: !Sub '{{resolve:secretsmanager:${AdminPassword}:SecretString}}'
+      AvailabilityZone: !ImportValue archi-server-zone
+      MultiAZ: false
+      PubliclyAccessible: false
+      DBSubnetGroupName: !Ref DatabaseSubnets
+      VPCSecurityGroups: [!ImportValue archi-database-group]
+      DBParameterGroupName: !Ref DatabaseSettings
+      BackupRetentionPeriod: 7
+      PreferredBackupWindow: 18:00-18:30             # 03:00 in Korea
+      PreferredMaintenanceWindow: sun:19:00-sun:19:30
+      CopyTagsToSnapshot: true
+      DeletionProtection: !Ref Protected
+
+  AvatarsBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Delete   # which S3 refuses while there is one photo in it
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Join ['-', [archi-avatars, !ImportValue archi-suffix]]
+      PublicAccessBlockConfiguration: {BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true}
+      OwnershipControls: {Rules: [{ObjectOwnership: BucketOwnerEnforced}]}
+      LifecycleConfiguration:
+        Rules: [{Id: unfinished-uploads, Status: Enabled, AbortIncompleteMultipartUpload: {DaysAfterInitiation: 7}}]
+      CorsConfiguration: !If
+        - HasSite
+        - CorsRules: [{AllowedOrigins: [!Ref SiteAddress], AllowedMethods: [PUT], AllowedHeaders: [content-type], MaxAge: 3600}]
+        - !Ref AWS::NoValue
+  WorksBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Delete   # which S3 refuses while there is one photo in it
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Join ['-', [archi-works, !ImportValue archi-suffix]]
+      PublicAccessBlockConfiguration: {BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true}
+      OwnershipControls: {Rules: [{ObjectOwnership: BucketOwnerEnforced}]}
+      LifecycleConfiguration:
+        Rules: [{Id: unfinished-uploads, Status: Enabled, AbortIncompleteMultipartUpload: {DaysAfterInitiation: 7}}]
+      CorsConfiguration: !If
+        - HasSite
+        - CorsRules: [{AllowedOrigins: [!Ref SiteAddress], AllowedMethods: [PUT], AllowedHeaders: [content-type], MaxAge: 3600}]
+        - !Ref AWS::NoValue
+
+  AppUser:   # signs uploads and writes profile photos; may touch these two buckets and nothing else
+    Type: AWS::IAM::User
+    Properties:
+      Policies:
+        - PolicyName: photo-buckets
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - {Effect: Allow, Action: 's3:ListBucket', Resource: [!GetAtt AvatarsBucket.Arn, !GetAtt WorksBucket.Arn]}
+              - Effect: Allow
+                Action: ['s3:GetObject', 's3:PutObject', 's3:DeleteObject', 's3:AbortMultipartUpload']
+                Resource: [!Sub '${AvatarsBucket.Arn}/*', !Sub '${WorksBucket.Arn}/*']
+  AppKey:
+    Type: AWS::IAM::AccessKey
+    Properties: {UserName: !Ref AppUser}
+  AppKeySecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: archi/app-bucket-key
+      SecretString: !Sub '{"id": "${AppKey}", "secret": "${AppKey.SecretAccessKey}"}'
+
+  Images:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: archi-tinder-api
+      EmptyOnDelete: true
+      LifecyclePolicy:
+        LifecyclePolicyText: >-
+          {"rules": [{"rulePriority": 1, "description": "the newest ten", "action": {"type": "expire"},
+          "selection": {"tagStatus": "any", "countType": "imageCountMoreThan", "countNumber": 10}}]}
+Outputs:
+  DatabaseAddress: {Value: !GetAtt Database.Endpoint.Address}
+  DatabaseId: {Value: !Ref Database}
+  AvatarsBucket: {Value: !Ref AvatarsBucket}
+  WorksBucket: {Value: !Ref WorksBucket}

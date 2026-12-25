@@ -1,0 +1,28 @@
+# Made-up values. Railway's Raw Editor text at its worst
+
+DJANGO_SECRET_KEY="k#e=y$with\"quote and 'single' \\ back, made up and long enough for Django"
+DB_HOST="ep-people-pooler.neon.test"
+DB_NAME=user_data
+DB_USER="make_web_app"
+DB_PASSWORD="old=pass#word$1"
+BUILDINGS_DB_HOST=ep-buildings-pooler.neon.test
+BUILDINGS_DB_NAME="archi_data"
+BUILDINGS_DB_USER=make_web
+BUILDINGS_DB_PASSWORD='it is "quoted" $HOME'
+REDIS_URL="${{Redis.REDIS_URL}}"
+RAILWAY_ENVIRONMENT="production"
+PUBLIC_URL=https://${{RAILWAY_PUBLIC_DOMAIN}}
+GOOGLE_CLIENT_ID=12345-abc.apps.googleusercontent.com   # public
+GOOGLE_CLIENT_SECRET=made#up=secret$
+LLM_PROVIDER=openai
+GEMINI_API_KEY = "made-up-gemini-key"
+OPENAI_API_KEY="made-up-openai-key=="
+HF_TOKEN=made_up_hf_token
+OPENAI_STRICT_SCHEMA="{"unmarked": "quotes"}"
+EMPTY=
+R2_ENDPOINT_URL="http://source-files.test:8333"
+R2_ACCESS_KEY_ID=local
+R2_SECRET_ACCESS_KEY="local-secret"
+R2_AVATAR_BUCKET=avatars
+R2_WORKS_BUCKET=works
+AVATAR_PUBLIC_BASE_URL=https://pub-old.example.com/

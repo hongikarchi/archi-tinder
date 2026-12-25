@@ -70,7 +70,7 @@ def _store_r2(image_bytes: bytes, key: str) -> str:
         endpoint_url=settings.R2_ENDPOINT_URL,
         aws_access_key_id=settings.R2_ACCESS_KEY_ID,
         aws_secret_access_key=settings.R2_SECRET_ACCESS_KEY,
-        region_name='auto',
+        region_name=settings.R2_REGION,
     )
     s3.put_object(
         Bucket=settings.R2_AVATAR_BUCKET,
@@ -178,7 +178,7 @@ def _delete_r2(key: str) -> None:
         endpoint_url=settings.R2_ENDPOINT_URL,
         aws_access_key_id=settings.R2_ACCESS_KEY_ID,
         aws_secret_access_key=settings.R2_SECRET_ACCESS_KEY,
-        region_name='auto',
+        region_name=settings.R2_REGION,
     )
     s3.delete_object(Bucket=settings.R2_AVATAR_BUCKET, Key=key)
 

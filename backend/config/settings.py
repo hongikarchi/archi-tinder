@@ -393,6 +393,7 @@ MEDIA_ROOT = BASE_DIR / 'media'
 R2_ENDPOINT_URL      = os.getenv('R2_ENDPOINT_URL', '')
 R2_ACCESS_KEY_ID     = os.getenv('R2_ACCESS_KEY_ID', '')
 R2_SECRET_ACCESS_KEY = os.getenv('R2_SECRET_ACCESS_KEY', '')
+R2_REGION            = os.getenv('R2_REGION', 'auto')  # 'auto' = Cloudflare R2; AWS S3 needs its region name
 R2_AVATAR_BUCKET     = os.getenv('R2_AVATAR_BUCKET', '')
 AVATAR_PUBLIC_BASE_URL = os.getenv('AVATAR_PUBLIC_BASE_URL', '')
 R2_WORKS_BUCKET      = os.getenv('R2_WORKS_BUCKET', '')

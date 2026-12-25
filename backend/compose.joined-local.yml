@@ -1,0 +1,48 @@
+# Local trial of the joined repository: the web server and Make DB's loaders on one PostgreSQL.
+# Goes on top of compose.aws-local.yml. Throwaway credentials, made-up data, no volumes, no API keys.
+# Commands and results: docs/research/2026-12-repo-merge/joined-rehearsal.md
+name: archi-joined-local
+
+services:
+  db:
+    ports: !override ['127.0.0.1:55434:5432']
+    volumes: ['./trial-init.sql:/docker-entrypoint-initdb.d/init.sql:ro']
+
+  migrate:   # admin login, not a superuser; user_data only
+    image: archi-tinder-api:joined-local
+    environment: {DB_USER: trial_admin}
+
+  loader:    # Make DB's own DDL and loaders, with the made-up rows of trial-seed.py
+    build:
+      context: ../pipeline
+      dockerfile_inline: |
+        FROM python:3.12-slim
+        RUN pip install --no-cache-dir psycopg2-binary==2.9.13 python-dotenv==1.2.4 numpy==2.5.5
+        WORKDIR /pipeline
+        COPY core core
+        COPY tools tools
+        COPY docs/schema docs/schema
+        COPY docs/vnext/BUILDING_IMAGES_DDL_v1_1.sql docs/vnext/
+    image: archi-pipeline-loader:joined-local
+    command: python trial-seed.py
+    volumes: ['./trial-seed.py:/pipeline/trial-seed.py:ro']
+    environment:
+      DB_HOST: db
+      DB_PORT: '5432'
+      DB_NAME: archi_data
+      DB_USER: make_db_loader
+      DB_PASSWORD: local
+      DB_SSLMODE: disable
+    depends_on:
+      db: {condition: service_healthy}
+
+  api:
+    image: archi-tinder-api:joined-local
+    ports: !override ['127.0.0.1:18001:8000']
+    environment:
+      DB_USER: make_web_app
+      BUILDINGS_DB_NAME: archi_data
+      BUILDINGS_DB_USER: make_web
+      CORS_ALLOWED_ORIGINS: http://localhost:18002
+    depends_on:
+      loader: {condition: service_completed_successfully}

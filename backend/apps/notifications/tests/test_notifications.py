@@ -11,6 +11,8 @@ Coverage:
                                 mark-read ids + all, idempotent
   TestNotificationsValidator -- accepts in_app, rejects non-bool / unknown keys
 """
+from datetime import timedelta
+
 import pytest
 from django.utils import timezone
 
@@ -280,6 +282,8 @@ class TestNotificationEndpoints:
         _, a_profile = user_a
         n1 = Notification.objects.create(recipient=a_profile, type='password_changed', category='security')
         n2 = Notification.objects.create(recipient=a_profile, type='new_login', category='security')
+        # Both can land on one clock tick (Windows); equal keys have no defined order.
+        Notification.objects.filter(pk=n1.pk).update(created_at=n2.created_at - timedelta(minutes=1))
 
         resp = auth_client_a.get('/api/v1/notifications/')
         results = resp.json()['results']

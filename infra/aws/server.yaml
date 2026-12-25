@@ -1,0 +1,81 @@
+Description: ArchiTinder server - one ARM machine without any open port, what it may do, and a monthly spending alert
+Parameters:
+  ImageId: {Type: 'AWS::EC2::Image::Id', Description: 'Amazon Linux 2023 for ARM. archi.sh picks it once; another one would replace the server'}
+  Nat: {Type: String, AllowedValues: ['no', 'yes'], Description: As in the network stack}
+  BudgetEmail: {Type: String, NoEcho: true, Description: Who is told about the spending}
+  BudgetAmount: {Type: Number, Description: US dollars a month}
+Conditions:
+  Public: !Equals [!Ref Nat, 'no']
+Resources:
+  Role:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement: [{Effect: Allow, Principal: {Service: ec2.amazonaws.com}, Action: 'sts:AssumeRole'}]
+      ManagedPolicyArns: [!Sub 'arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore']
+      Policies:
+        - PolicyName: archi-server
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - {Effect: Allow, Action: 'ecr:GetAuthorizationToken', Resource: '*'}
+              - Effect: Allow
+                Action: ['ecr:BatchGetImage', 'ecr:GetDownloadUrlForLayer']
+                Resource: !Sub 'arn:${AWS::Partition}:ecr:${AWS::Region}:${AWS::AccountId}:repository/archi-tinder-api'
+              - Effect: Allow
+                Action: 'secretsmanager:GetSecretValue'
+                Resource:   # the six characters are what Secrets Manager adds to every name
+                  # pasted by the user
+                  - !Sub 'arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:archi/railway-env-??????'
+                  - !Sub 'arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:archi/neon-reader-??????'
+                  - !Sub 'arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:archi/neon-reader-buildings-??????'
+                  - !Sub 'arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:archi/neon-owner-??????'
+                  - !Sub 'arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:archi/neon-owner-buildings-??????'
+                  # made by the data stack
+                  - !Sub 'arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:archi/db-admin-??????'
+                  - !Sub 'arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:archi/make-web-??????'
+                  - !Sub 'arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:archi/make-web-app-??????'
+                  - !Sub 'arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:archi/make-db-loader-??????'
+                  - !Sub 'arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:archi/app-bucket-key-??????'
+              - {Effect: Allow, Action: 's3:GetObject', Resource: !Sub '${ToolsBucket.Arn}/*'}
+  Profile:
+    Type: AWS::IAM::InstanceProfile
+    Properties: {Roles: [!Ref Role]}
+  ToolsBucket:   # the scripts of this repository on their way to the server
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration: {BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true}
+
+  Server:   # no start-up script: archi.sh sets the machine up through SSM, where it can be watched and repeated
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Ref ImageId
+      InstanceType: t4g.small
+      IamInstanceProfile: !Ref Profile
+      SubnetId: !ImportValue archi-server-subnet
+      SecurityGroupIds: [!ImportValue archi-server-group]
+      MetadataOptions: {HttpTokens: required, HttpPutResponseHopLimit: 1}   # 1: containers cannot take the server's role
+      BlockDeviceMappings: [{DeviceName: /dev/xvda, Ebs: {VolumeSize: 20, VolumeType: gp3, Encrypted: true}}]
+      Tags: [{Key: Name, Value: archi}]
+  ServerAddress:
+    Type: AWS::EC2::EIPAssociation
+    Condition: Public
+    Properties: {AllocationId: !ImportValue archi-address-id, InstanceId: !Ref Server}
+
+  Budget:
+    Type: AWS::Budgets::Budget
+    Properties:
+      Budget: {BudgetType: COST, TimeUnit: MONTHLY, BudgetLimit: {Amount: !Ref BudgetAmount, Unit: USD}}
+      NotificationsWithSubscribers:
+        - Notification: {NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 80}
+          Subscribers: [{SubscriptionType: EMAIL, Address: !Ref BudgetEmail}]
+        - Notification: {NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 100}
+          Subscribers: [{SubscriptionType: EMAIL, Address: !Ref BudgetEmail}]
+        - Notification: {NotificationType: FORECASTED, ComparisonOperator: GREATER_THAN, Threshold: 100}
+          Subscribers: [{SubscriptionType: EMAIL, Address: !Ref BudgetEmail}]
+Outputs:
+  ServerId: {Value: !Ref Server}
+  ToolsBucket: {Value: !Ref ToolsBucket}
+  ServerArn: {Value: !Sub 'arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/${Server}', Export: {Name: archi-server-arn}}
+  ServerName: {Value: !GetAtt Server.PrivateDnsName, Export: {Name: archi-server-name}}

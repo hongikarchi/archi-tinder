@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# No image leaves this PC in a test: a push to ECR would be a call to AWS.
+case "$*" in
+*Architecture*) echo arm64 ;;
+*'{{.Id}}'*) echo sha256:0123456789abcdef0123 ;;
+*login*) cat >/dev/null ;;
+esac
+echo "docker $*" >>"$HOME/docker.log"   # $HOME is the test's own folder

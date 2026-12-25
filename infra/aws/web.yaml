@@ -1,0 +1,188 @@
+Description: ArchiTinder web - the site and /api on one address, uploaded pictures on another
+Parameters:
+  CloudFrontGroup:
+    Type: String
+    Default: ''
+    Description: The security group AWS makes with the first VPC origin. archi.sh looks it up and fills it in
+  SiteName:
+    Type: String
+    Default: ''
+    Description: The site's own name, without https. Empty keeps the cloudfront.net address
+  SiteCertificate:
+    Type: String
+    Default: ''
+    Description: The issued certificate for SiteName. CloudFront takes it from us-east-1 only
+Conditions:
+  HasGroup: !Not [!Equals [!Ref CloudFrontGroup, '']]
+  HasName: !Not [!Equals [!Ref SiteName, '']]
+Resources:
+  SiteBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration: {BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true}
+  BucketAccess:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        {Name: !Ref 'AWS::StackName', OriginAccessControlOriginType: s3, SigningBehavior: always, SigningProtocol: sigv4}
+  ServerOrigin:
+    Type: AWS::CloudFront::VpcOrigin
+    Properties:
+      VpcOriginEndpointConfig:
+        {Name: archi-server, Arn: !ImportValue archi-server-arn, HTTPPort: 8000, HTTPSPort: 443, OriginProtocolPolicy: http-only}
+  ServerAcceptsCloudFront:   # the only way in. Goes first on the way down, or AWS could not remove its group
+    Type: AWS::EC2::SecurityGroupIngress
+    Condition: HasGroup
+    DependsOn: ServerOrigin
+    Properties:
+      GroupId: !ImportValue archi-server-group
+      IpProtocol: tcp
+      FromPort: 8000
+      ToPort: 8000
+      SourceSecurityGroupId: !Ref CloudFrontGroup
+
+  SitePaths:   # every address of the single-page site is index.html
+    Type: AWS::CloudFront::Function
+    Properties:
+      Name: !Sub '${AWS::StackName}-site-paths'
+      AutoPublish: true
+      FunctionConfig: {Comment: single-page site, Runtime: cloudfront-js-2.0}
+      FunctionCode: |
+        function handler(event) {
+          var request = event.request;
+          if (request.uri.indexOf('/assets/') !== 0 && request.uri !== '/favicon.svg') request.uri = '/index.html';
+          return request;
+        }
+  VisitorAddress:   # CloudFront adds the visitor's address to what the visitor sent; request limits must not see the latter
+    Type: AWS::CloudFront::Function
+    Properties:
+      Name: !Sub '${AWS::StackName}-visitor-address'
+      AutoPublish: true
+      FunctionConfig: {Comment: drop an invented X-Forwarded-For, Runtime: cloudfront-js-2.0}
+      FunctionCode: |
+        function handler(event) {
+          delete event.request.headers['x-forwarded-for'];
+          return event.request;
+        }
+
+  SiteHeaders:   # no Cross-Origin-Opener-Policy: it would cut the Google sign-in window off. No limit on picture sources
+    Type: AWS::CloudFront::ResponseHeadersPolicy
+    Properties:
+      ResponseHeadersPolicyConfig:
+        Name: !Sub '${AWS::StackName}-site'
+        SecurityHeadersConfig:
+          StrictTransportSecurity: {AccessControlMaxAgeSec: 31536000, Override: true}
+          ContentTypeOptions: {Override: true}
+          FrameOptions: {FrameOption: DENY, Override: true}
+          ReferrerPolicy: {ReferrerPolicy: strict-origin-when-cross-origin, Override: true}
+          ContentSecurityPolicy: {ContentSecurityPolicy: "frame-ancestors 'none'; object-src 'none'; base-uri 'self'", Override: true}
+  PictureHeaders:   # an uploaded SVG opened by itself must not run anything
+    Type: AWS::CloudFront::ResponseHeadersPolicy
+    Properties:
+      ResponseHeadersPolicyConfig:
+        Name: !Sub '${AWS::StackName}-pictures'
+        SecurityHeadersConfig:
+          StrictTransportSecurity: {AccessControlMaxAgeSec: 31536000, Override: true}
+          ContentTypeOptions: {Override: true}
+          ContentSecurityPolicy: {ContentSecurityPolicy: "default-src 'none'; style-src 'unsafe-inline'; sandbox", Override: true}
+
+  Site:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Comment: archi site and api
+        Enabled: true
+        Aliases: !If [HasName, [!Ref SiteName], !Ref 'AWS::NoValue']
+        ViewerCertificate: !If
+          - HasName
+          - {AcmCertificateArn: !Ref SiteCertificate, SslSupportMethod: sni-only, MinimumProtocolVersion: TLSv1.2_2021}
+          - !Ref AWS::NoValue
+        HttpVersion: http2and3
+        PriceClass: PriceClass_200   # includes Korea
+        DefaultRootObject: index.html
+        Origins:
+          - Id: site
+            DomainName: !GetAtt SiteBucket.RegionalDomainName
+            OriginAccessControlId: !Ref BucketAccess
+            S3OriginConfig: {OriginAccessIdentity: ''}
+          - Id: server
+            DomainName: !ImportValue archi-server-name
+            VpcOriginConfig: {VpcOriginId: !Ref ServerOrigin, OriginReadTimeout: 120, OriginKeepaliveTimeout: 5}
+        DefaultCacheBehavior:
+          TargetOriginId: site
+          ViewerProtocolPolicy: redirect-to-https
+          Compress: true
+          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6   # CachingOptimized: keeps what each file's Cache-Control says
+          ResponseHeadersPolicyId: !Ref SiteHeaders
+          FunctionAssociations: [{EventType: viewer-request, FunctionARN: !GetAtt SitePaths.FunctionARN}]
+        CacheBehaviors:
+          - PathPattern: /api/*
+            TargetOriginId: server
+            ViewerProtocolPolicy: https-only
+            AllowedMethods: [GET, HEAD, OPTIONS, PUT, POST, PATCH, DELETE]
+            Compress: true
+            CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad           # CachingDisabled
+            OriginRequestPolicyId: 216adef6-5c7f-47e4-b989-5492eafa07d3   # AllViewer: every header, cookie and parameter
+            ResponseHeadersPolicyId: !Ref SiteHeaders
+            FunctionAssociations: [{EventType: viewer-request, FunctionARN: !GetAtt VisitorAddress.FunctionARN}]
+  Pictures:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Comment: archi uploaded pictures
+        Enabled: true
+        HttpVersion: http2and3
+        PriceClass: PriceClass_200
+        Origins:
+          - Id: avatars
+            DomainName: !Sub ['archi-avatars-${Suffix}.s3.${AWS::Region}.amazonaws.com', {Suffix: !ImportValue archi-suffix}]
+            OriginAccessControlId: !Ref BucketAccess
+            S3OriginConfig: {OriginAccessIdentity: ''}
+          - Id: works
+            DomainName: !Sub ['archi-works-${Suffix}.s3.${AWS::Region}.amazonaws.com', {Suffix: !ImportValue archi-suffix}]
+            OriginAccessControlId: !Ref BucketAccess
+            S3OriginConfig: {OriginAccessIdentity: ''}
+        DefaultCacheBehavior:
+          TargetOriginId: works
+          ViewerProtocolPolicy: redirect-to-https
+          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6
+          ResponseHeadersPolicyId: !Ref PictureHeaders
+        CacheBehaviors:
+          - PathPattern: /avatars/*
+            TargetOriginId: avatars
+            ViewerProtocolPolicy: redirect-to-https
+            CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6
+            ResponseHeadersPolicyId: !Ref PictureHeaders
+
+  SiteBucketReaders:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref SiteBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement: [{Effect: Allow, Principal: {Service: cloudfront.amazonaws.com}, Action: 's3:GetObject', Resource: !Sub '${SiteBucket.Arn}/*',
+          Condition: {StringEquals: {'AWS:SourceArn': !Sub 'arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${Site}'}}}]
+  AvatarsReaders:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Join ['-', [archi-avatars, !ImportValue archi-suffix]]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement: [{Effect: Allow, Principal: {Service: cloudfront.amazonaws.com}, Action: 's3:GetObject',
+          Resource: !Sub ['arn:${AWS::Partition}:s3:::archi-avatars-${Suffix}/*', {Suffix: !ImportValue archi-suffix}],
+          Condition: {StringEquals: {'AWS:SourceArn': !Sub 'arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${Pictures}'}}}]
+  WorksReaders:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Join ['-', [archi-works, !ImportValue archi-suffix]]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement: [{Effect: Allow, Principal: {Service: cloudfront.amazonaws.com}, Action: 's3:GetObject',
+          Resource: !Sub ['arn:${AWS::Partition}:s3:::archi-works-${Suffix}/*', {Suffix: !ImportValue archi-suffix}],
+          Condition: {StringEquals: {'AWS:SourceArn': !Sub 'arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${Pictures}'}}}]
+Outputs:
+  SiteAddress: {Value: !If [HasName, !Sub 'https://${SiteName}', !Sub 'https://${Site.DomainName}']}
+  SiteTarget: {Value: !GetAtt Site.DomainName}   # the CNAME record of SiteName points here
+  PicturesAddress: {Value: !Sub 'https://${Pictures.DomainName}'}
+  SiteBucket: {Value: !Ref SiteBucket}
+  SiteId: {Value: !Ref Site}
