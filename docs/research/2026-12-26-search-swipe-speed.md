@@ -21,7 +21,7 @@ Question: outside AI calls, is there time to save in our own code, and would Rus
 | Swipe that refills the pool | 113 | 20 | tag match again |
 | Result | 16 | 15 | DB 8, JSON 8 (255 KB before gzip) |
 | Discovery, first entry / warm | 49 / 4 | 36 / 2 | DB and embedding work (unchanged code; run-to-run noise) |
-| Promote, not prefetched / prefetched | 93 / 27 | 84 / 6 | DB and vector work (unchanged code; run-to-run noise) |
+| Promote, not prefetched / prefetched | 108 / 8 | 84 / 10 | DB and vector work; 4 samples, so noise. Adds 3 short statements (retry check, row lock) |
 | Cards without tags, 30 / 100 excluded | 1258 / 5088 | 38 / 42 | pure Python distance loop |
 
 The regular expression on `visual_description` dominated the tag query: 14 ms with
@@ -48,7 +48,9 @@ numpy, already a dependency, removes 99.9 %. Rust would save under 1 ms more.
 - `taste_start/matching.py`: tag matches are kept per worker (106 vocabulary tag sets,
   4 MB of arrays, about 18 MB of process memory) and ranked with numpy. Warming takes
   about 2.7 s in the background at start; the refresh every 30 minutes about 2.2 s.
-  New or edited buildings can take up to 30 minutes to show up in matching.
+  A new or edited building reaches matching after the first search that follows the
+  30 minutes; that search still uses the old sets, and workers can differ until then.
+  An unpublished building is dropped when its card is fetched (`is_publishable` gate).
 - `engine.get_diverse_random`: numpy loop.
 - Same output: 294 tag sets on the real rows (top 3, pool of 150, next page, scores of
   given ids, with 0/3/100 excluded) and diverse sampling at 3/10/33/103 were identical.
