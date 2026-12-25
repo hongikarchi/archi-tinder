@@ -7,6 +7,8 @@ from apps.recommendation.taste_start import matching, tag_io
 from apps.recommendation.taste_start.legacy_filters import filters_to_tags
 from apps.recommendation.taste_start.recognizer import make_tag
 
+from .matching_fake import FakeBuildings
+
 
 def keys(filters):
     return [t.key for t in filters_to_tags(filters)]
@@ -127,57 +129,37 @@ def test_tag_io_parse_ok():
 
 
 # -- score_ids ----------------------------------------------------------------------
-class _Cur:
-    def __init__(self, rows):
-        self.rows, self.sql, self.params = rows, None, None
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *a):
-        return False
-
-    def execute(self, sql, params):
-        self.sql, self.params = sql, params
-
-    def fetchall(self):
-        return self.rows
-
-
-def _run(rows, tags, ids):
-    cur = _Cur(rows)
-    conn = mock.MagicMock()
-    conn.cursor.return_value = cur
-    with mock.patch.object(matching, 'connections', {'buildings': conn}):
+def _run(tags, ids):
+    db = FakeBuildings(['bld_1', 'bld_2'], {'Japan': ['bld_1'], 'brick': ['bld_2']})
+    with mock.patch.object(matching, 'connections', db):
         out = matching.score_ids(tags, ids)
-    return out, cur, conn
+    return out, db
 
 
 def test_score_ids_parameterised_and_gated():
     tags = [make_tag('country', 'Japan'), make_tag('material', 'brick', polarity='exclude')]
-    out, cur, _ = _run([('bld_1', 3.0), ('bld_2', -2.0)], tags, ['bld_1', 'bld_2', 'bld_gone'])
+    out, db = _run(tags, ['bld_1', 'bld_2', 'bld_gone'])
     assert out == {'bld_1': 3.0, 'bld_2': -2.0}          # missing ids simply absent
-    assert 'is_publishable = true' in cur.sql
-    assert 'canonical_bld_id = ANY(%s)' in cur.sql
-    assert 'LIMIT' not in cur.sql.upper()
-    assert 'Japan' not in cur.sql and 'bld_1' not in cur.sql
-    assert cur.sql.count('%s') == len(cur.params)
-    assert cur.params[-1] == ['bld_1', 'bld_2', 'bld_gone']
+    for sql, params in db.calls:
+        assert 'is_publishable = true' in sql
+        assert 'LIMIT' not in sql.upper()
+        assert 'Japan' not in sql and 'bld_1' not in sql
+        assert sql.count('%s') == len(params)
 
 
 def test_score_ids_no_want_tag_filter():
     tags = [make_tag('material', 'brick', polarity='exclude')]
-    out, cur, _ = _run([('bld_1', -2.0)], tags, ['bld_1'])
-    assert out == {'bld_1': -2.0}
+    out, _ = _run(tags, ['bld_2'])
+    assert out == {'bld_2': -2.0}
 
 
 def test_score_ids_empty_ids_runs_no_query():
-    out, cur, conn = _run([], [make_tag('country', 'Japan')], [])
-    assert out == {} and cur.sql is None and not conn.cursor.called
+    out, db = _run([make_tag('country', 'Japan')], [])
+    assert out == {} and db.calls == []
 
 
 def test_score_ids_no_scored_tags_runs_no_query():
-    out, cur, conn = _run([], [make_tag('built', 'unbuilt_ok')], ['bld_1'])
-    assert out == {} and cur.sql is None
-    out, cur, conn = _run([], [], ['bld_1'])
-    assert out == {} and cur.sql is None
+    out, db = _run([make_tag('built', 'unbuilt_ok')], ['bld_1'])
+    assert out == {} and db.calls == []
+    out, db = _run([], ['bld_1'])
+    assert out == {} and db.calls == []

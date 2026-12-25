@@ -1,9 +1,8 @@
 """
-matching.py -- Rank buildings by recognised taste-start tags (one raw SQL query).
+matching.py -- Rank buildings by recognised taste-start tags (in-process tag sets).
 
 Every tag becomes one boolean SQL expression (EXACT / word-boundary matching,
-never ILIKE substring). The expressions are computed in an inner SELECT as
-t0..tN; the outer SELECT turns them into a weighted score:
+never ILIKE substring), and buildings get a weighted score:
 
     score = sum(weight of satisfied want tags) - factor * sum(weight of satisfied exclude tags)
 
@@ -12,13 +11,26 @@ Ordering is deterministic: score DESC, n_sources DESC, confidence_tier
 (T1 > T2 > T3), canonical_bld_id ASC.
 
 All values travel as bind parameters; no tag text is formatted into SQL.
+
+Cache (per worker process): a snapshot of the publishable ids in tie-break order
+plus, per tag expression, a bool array of the buildings that satisfy it. SQL runs
+only for the snapshot and for expressions not cached yet; ranking is numpy. The
+snapshot is up to _SNAPSHOT_TTL seconds old (then served while one background
+thread rebuilds it), so a newly published building is not matched until the
+rebuild, and an unpublished one can still be ranked -- it is gated downstream by
+the card and embedding fetches.
 """
 import logging
 import re
+import threading
+import time
 
+import numpy as np
 from django.conf import settings
 from django.db import connections
 
+from . import vocab
+from .recognizer import make_tag
 from .year_rule import current_year
 
 logger = logging.getLogger('apps.recommendation')
@@ -143,34 +155,158 @@ def explain_tag(tag, row, year_now=None, excerpt_chars=60):
     return bool(via), via
 
 
-def score_sql(tags):
-    """Build the parameterised pieces of the scoring query.
+def has_want_tags(tags):
+    return any(t.polarity != 'exclude' for t in scored_tags(tags))
 
-    Returns (score_expr, params, bool_exprs):
-      bool_exprs  one boolean SQL expression per scored tag (placeholders %s)
-      params      flat parameter list, in the order bool_exprs are concatenated
-      score_expr  SQL over the aliases t0..tN (no placeholders)
+
+_SNAPSHOT_TTL = 1800        # seconds; same staleness as engine._RANDOM_POOL_TTL
+_REFRESH_RETRY = 60          # after a refresh starts, earliest next attempt
+_MAX_TAG_SETS = 400          # year ranges are user-chosen, so the cache is bounded
+
+
+class _Snapshot:
+    def __init__(self, ids):
+        self.ids = ids                                  # tie-break order
+        self.pos = {b: i for i, b in enumerate(ids)}
+        self.sets = {}                                  # key -> (expr, params, bool array)
+
+
+_lock = threading.Lock()
+_state = {'snap': None, 'next_refresh': 0.0, 'refreshing': False}
+
+
+def clear_tag_set_cache():
+    """Drop the snapshot and every tag set (for tests)."""
+    with _lock:
+        _state.update(snap=None, next_refresh=0.0, refreshing=False)
+
+
+def _load_snapshot():
+    with connections['buildings'].cursor() as cur:
+        cur.execute("""
+            SELECT canonical_bld_id FROM canonical_v2_buildings
+            WHERE is_publishable = true
+            ORDER BY n_sources DESC,
+                     CASE confidence_tier WHEN 'T1' THEN 1 WHEN 'T2' THEN 2 ELSE 3 END,
+                     canonical_bld_id ASC
+        """, [])
+        return _Snapshot([row[0] for row in cur.fetchall()])
+
+
+def _fetch_sets(snap, wanted):
+    """{key: (expr, params)} -> {key: (expr, params, bool array)}, in one query."""
+    select_bools = ', '.join(f'{expr} AS t{i}' for i, (expr, _) in enumerate(wanted.values()))
+    flags = [f't{i}' for i in range(len(wanted))]
+    sql = f"""
+        SELECT canonical_bld_id, {', '.join(flags)}
+        FROM (
+            SELECT canonical_bld_id, {select_bools}
+            FROM canonical_v2_buildings
+            WHERE is_publishable = true
+        ) s
+        WHERE {' OR '.join(flags)}
     """
+    with connections['buildings'].cursor() as cur:
+        cur.execute(sql, [p for _, params in wanted.values() for p in params])
+        rows = cur.fetchall()
+    arrays = [np.zeros(len(snap.ids), dtype=bool) for _ in wanted]
+    if rows:
+        columns = list(zip(*rows))
+        at = np.array([snap.pos.get(b, -1) for b in columns[0]])
+        known = at >= 0                                 # published after the snapshot
+        for array, column in zip(arrays, columns[1:]):
+            array[at[known]] = np.array(column, dtype=bool)[known]
+    return {key: (*wanted[key], array) for key, array in zip(wanted, arrays)}
+
+
+def _refresh(old):
+    """Background rebuild of `old` with the same tag sets; keeps `old` on failure."""
+    try:
+        with _lock:
+            wanted = {key: entry[:2] for key, entry in old.sets.items()}
+        new = _load_snapshot()
+        if wanted:
+            new.sets = _fetch_sets(new, wanted)
+        with _lock:
+            if _state['snap'] is old:
+                _state.update(snap=new, next_refresh=time.monotonic() + _SNAPSHOT_TTL)
+    except Exception as exc:  # noqa: BLE001 -- the old snapshot stays in service
+        logger.warning('tag set refresh failed (%s: %s)', type(exc).__name__, exc)
+    finally:
+        _state['refreshing'] = False
+        connections.close_all()
+
+
+def _start_refresh(old):
+    threading.Thread(target=_refresh, args=(old,), name='tag-set-refresh', daemon=True).start()
+
+
+def _snapshot():
+    snap = _state['snap']
+    if snap is None:                                    # first load: synchronous
+        new = _load_snapshot()
+        with _lock:
+            if _state['snap'] is None:
+                _state.update(snap=new, next_refresh=time.monotonic() + _SNAPSHOT_TTL)
+            return _state['snap']
+    with _lock:
+        now = time.monotonic()
+        start = not _state['refreshing'] and now >= _state['next_refresh']
+        if start:
+            _state.update(refreshing=True, next_refresh=now + _REFRESH_RETRY)
+    if start:
+        try:
+            _start_refresh(snap)
+        except Exception as exc:  # noqa: BLE001
+            _state['refreshing'] = False
+            logger.warning('tag set refresher failed to start (%s)', exc)
+    return snap
+
+
+def _tag_sets(snap, tags):
+    """One bool array per tag (same order), fetching the missing ones together."""
+    year_now = current_year()
+    keys, exprs = [], {}
+    for tag in tags:
+        expr, params = _tag_expr(tag, year_now)
+        key = (expr, tuple(tuple(p) if isinstance(p, list) else p for p in params))
+        keys.append(key)
+        exprs[key] = (expr, params)
+    with _lock:
+        found = {key: snap.sets[key][2] for key in exprs if key in snap.sets}
+    missing = {key: value for key, value in exprs.items() if key not in found}
+    if missing:
+        fetched = _fetch_sets(snap, missing)
+        found.update((key, entry[2]) for key, entry in fetched.items())
+        with _lock:
+            snap.sets.update(fetched)
+            while len(snap.sets) > _MAX_TAG_SETS:
+                del snap.sets[next(iter(snap.sets))]    # oldest first
+    return [found[key] for key in keys]
+
+
+def warm_tag_sets():
+    """Load the snapshot and every vocabulary tag set except countries (one query per axis)."""
+    axes = [[make_tag('use', v, kind='program') for v in vocab.PROGRAM]
+            + [make_tag('use', v, kind='typology') for v in vocab.TYPOLOGY]]
+    axes += [[make_tag(axis, v) for v in vocab.AXIS_VOCAB[axis]]
+             for axis in ('style', 'atmosphere', 'color', 'material', 'element', 'built')]
+    snap = _snapshot()
+    for tags in axes:
+        _tag_sets(snap, scored_tags(tags))
+
+
+def _scores(tags, sets, size):
+    """Weighted score per snapshot position."""
     rc = settings.RECOMMENDATION
     weights = rc['taste_tag_weights']
     factor = float(rc.get('taste_exclude_penalty_factor', 1.0))
-    year_now = current_year()
-
-    bool_exprs, params, terms = [], [], []
-    for i, tag in enumerate(scored_tags(tags)):
-        expr, p = _tag_expr(tag, year_now)
-        bool_exprs.append(expr)
-        params.extend(p)
+    score = np.zeros(size)
+    for tag, members in zip(tags, sets):
         w = float(weights.get(tag.axis, 1))
-        if tag.polarity == 'exclude':
-            w = -factor * w
-        terms.append(f'(CASE WHEN t{i} THEN {w!r} ELSE 0 END)')
-    score_expr = ' + '.join(terms) if terms else '0'
-    return score_expr, params, bool_exprs
-
-
-def has_want_tags(tags):
-    return any(t.polarity != 'exclude' for t in scored_tags(tags))
+        score[members] += -factor * w if tag.polarity == 'exclude' else w
+    # Rounded so float dust cannot break ties; + 0.0 turns -0.0 into 0.0.
+    return np.round(score, 9) + 0.0
 
 
 def _run(tags, exclude_ids, limit):
@@ -178,38 +314,21 @@ def _run(tags, exclude_ids, limit):
     want_idx = [i for i, t in enumerate(scored) if t.polarity != 'exclude']
     if not want_idx:
         return []
-    score_expr, params, bool_exprs = score_sql(tags)
-    select_bools = ', '.join(f'{e} AS t{i}' for i, e in enumerate(bool_exprs))
-    any_want = ' OR '.join(f't{i}' for i in want_idx)
-    flags = ', '.join(f't{i}' for i in range(len(scored)))
-    sql = f"""
-        SELECT canonical_bld_id, ({score_expr}) AS score, {flags}
-        FROM (
-            SELECT canonical_bld_id, n_sources, confidence_tier, {select_bools}
-            FROM canonical_v2_buildings
-            WHERE is_publishable = true
-              AND NOT (canonical_bld_id = ANY(%s))
-        ) s
-        WHERE {any_want}
-        ORDER BY score DESC, n_sources DESC,
-                 CASE confidence_tier WHEN 'T1' THEN 1 WHEN 'T2' THEN 2 ELSE 3 END,
-                 canonical_bld_id ASC
-        LIMIT %s
-    """
-    # Placeholders appear in select_bools first, then exclude ids, then limit.
-    all_params = list(params) + [list(exclude_ids), int(limit)]
-    with connections['buildings'].cursor() as cur:
-        cur.execute(sql, all_params)
-        rows = cur.fetchall()
+    snap = _snapshot()
+    sets = _tag_sets(snap, scored)
+    score = _scores(scored, sets, len(snap.ids))
+    candidates = np.logical_or.reduce([sets[i] for i in want_idx])
+    candidates[[snap.pos[b] for b in exclude_ids if b in snap.pos]] = False
+    at = np.flatnonzero(candidates)                     # already in tie-break order
+    at = at[np.argsort(-score[at], kind='stable')][:int(limit)]
 
     total = len(want_idx)
     out = []
-    for row in rows:
-        bld_id, score, flag_vals = row[0], row[1], row[2:]
-        matched = [scored[i].key for i in want_idx if flag_vals[i]]
+    for p in at.tolist():
+        matched = [scored[i].key for i in want_idx if sets[i][p]]
         out.append({
-            'canonical_bld_id': bld_id,
-            'score': float(score),
+            'canonical_bld_id': snap.ids[p],
+            'score': float(score[p]),
             'matched_keys': matched,
             'hit': len(matched),
             'total': total,
@@ -220,28 +339,17 @@ def _run(tags, exclude_ids, limit):
 def score_ids(tags, ids):
     """Tag score for a given id list: {canonical_bld_id: score}.
 
-    Same scoring as score_sql/top_matches, but no LIMIT and no ">= 1 want tag"
-    filter. Ids missing from the DB (or not publishable) are simply absent.
-    One parameterised query; no query when there is nothing to score.
+    Same scoring as top_matches, but no limit and no ">= 1 want tag" filter.
+    Ids not in the snapshot (missing or not publishable) are simply absent.
+    No query when there is nothing to score.
     """
     ids = list(ids or [])
-    if not ids or not scored_tags(tags):
+    scored = scored_tags(tags)
+    if not ids or not scored:
         return {}
-    score_expr, params, bool_exprs = score_sql(tags)
-    select_bools = ', '.join(f'{e} AS t{i}' for i, e in enumerate(bool_exprs))
-    sql = f"""
-        SELECT canonical_bld_id, ({score_expr}) AS score
-        FROM (
-            SELECT canonical_bld_id, {select_bools}
-            FROM canonical_v2_buildings
-            WHERE is_publishable = true
-              AND canonical_bld_id = ANY(%s)
-        ) s
-    """
-    with connections['buildings'].cursor() as cur:
-        cur.execute(sql, list(params) + [ids])
-        rows = cur.fetchall()
-    return {row[0]: float(row[1]) for row in rows}
+    snap = _snapshot()
+    score = _scores(scored, _tag_sets(snap, scored), len(snap.ids))
+    return {b: float(score[snap.pos[b]]) for b in ids if b in snap.pos}
 
 
 def top_matches(tags, exclude_ids=(), limit=3):
