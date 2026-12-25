@@ -63,8 +63,8 @@ $C exec -T tools python /aws-image/long_calls.py                 # 3 minutes
 $C --profile seed down -v
 ```
 
-The results below are those of `main` c3ec3c8. develop db9591c, 2026-12-26: 19 of 19 on ARM through the stand-in and on
-amd64 straight (its search has no streamed form any more). The migrations before it: [2026-12-first-aws-release.md](2026-12-first-aws-release.md).
+The results below are those of `main` c3ec3c8. develop with 79fe5f4, 2026-12-26: 19 of 19 on ARM and on amd64, both
+straight; db9591c also through the stand-in (its search has no streamed form any more). The migrations before it: [2026-12-first-aws-release.md](2026-12-first-aws-release.md).
 
 | Check | Result |
 |---|---|

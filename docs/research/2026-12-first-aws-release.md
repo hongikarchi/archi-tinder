@@ -1,6 +1,6 @@
 # First release on AWS: what waits on develop
 
-**Date** 2026-12-26 · production = `main` c3ec3c8 plus the AWS patch · develop = db9591c. How to release:
+**Date** 2026-12-26 · production = `main` c3ec3c8 plus the AWS patch · develop = 92b92e3 plus the memory fix 79fe5f4. How to release:
 [deploy.md](../runbooks/deploy.md).
 
 ## 1. The seven migrations
@@ -54,22 +54,33 @@ No longer read: `GEMINI_THINKING_BUDGET`, `OPENAI_STRICT_SCHEMA`, `STAGE_DECOUPL
 
 ## 4. Start-up and memory
 
-All 39,478 buildings (made-up rows), amd64, 2 processors, three workers. Memory is the workers' share (PSS) together. The server
-has 2 GB, shared with Redis (at most 128 MB) and the system, and 2 GB of swap.
+All 39,478 buildings (made-up rows), amd64, 2 processors, three workers, limit 1,700 MiB. The server has 2 GB, shared with Redis (at most
+128 MB) and the system, and 2 GB of swap.
 
-| Image | First answer | Warm-up in the background | At rest | After 12 smoke tests |
-|---|---|---|---|---|
-| `main` | 4 s | 0.8 s | 559 MiB | not measured |
-| develop before #531 | 4 s | 1.1 s | 585 to 633 MiB | 747 MiB |
-| develop db9591c | 3 s | 7.8 s, of which tag matches 6.7 s | 843 to 860 MiB | 970 MiB |
-| the same, tag matches refreshed every 15 s instead of 30 min | | | 848 MiB | 1,497 MiB, still rising (9 tests) |
+**Verdict: with 79fe5f4 it fits.** db9591c (#531) did not: its tag refresh took the container to the limit.
 
-**Verdict: db9591c does not fit the server for long.** With a refresh due every 2 s and requests reaching all workers, the container
-went from 1,168 MiB to its limit of 1,700 MiB after 2 to 6 refreshes per worker, and stayed there by swapping. One worker reached 1 GiB
-after 34 refreshes and was still growing. In production a refresh comes at most every 30 minutes per worker, and only with visitors:
-the same point could come after 1 to 3 busy hours. The server has swap, so expect it to become slow before anything stops.
+| Image | First answer | At rest | After 12 smoke tests |
+|---|---|---|---|
+| `main` | 4 s | 559 MiB | not measured |
+| develop before #531 | 4 s | 585 to 633 MiB | 747 MiB |
+| #531 | 3 s | 843 to 860 MiB | 970 MiB; 1,497 after 9 with a refresh every 15 s |
+| with 79fe5f4 | not measured again | 683 MiB | 871 MiB with a refresh every 15 s |
 
-The matches themselves take 3 MiB per worker. The rest is memory left over from fetching them: the refresh asks for all 106 tags in one
-query, in a new thread each time. In a single process, handing freed memory back (`malloc_trim`) brought 360 MiB down to 81.
-A trial with twenty tags per query and `malloc_trim` after each refresh was lower (1,009 MiB after 12 tests at 15 s) but is **not
-shown to level off**. The change belongs in `taste_start/matching.py`; measure it again with the 2 s run before the release.
+Memory (MiB) of each worker after each refresh, a refresh due every 2 s instead of 30 minutes, requests reaching all workers:
+
+| Refresh | 1 | 2 | 3 | 5 | 7 | 9 | 11 | 13 | 14 | Container at the end |
+|---|---|---|---|---|---|---|---|---|---|---|
+| #531, highest worker | 438 | 513 | 585 | 655 | 679 | 781 | 898 | 900 | 927 | 1,700, the limit |
+| 79fe5f4, worker 1 | 239 | 252 | 254 | 258 | 258 | 254 | 255 | 255 | 255 | 737 |
+| 79fe5f4, worker 2 | 239 | 253 | 255 | 259 | 259 | 255 | 259 | 255 | 255 | |
+| 79fe5f4, worker 3 | 239 | 252 | 253 | 256 | 260 | 259 | 258 | 263 | 267 | |
+
+Two causes, both needed fixing:
+
+1. The refresh fetched 106 columns for every building and copied them twice. Now one string per building, still in one scan. This alone
+   still grew by about 5 MiB per refresh; without refreshes the same load stayed flat.
+2. psycopg keeps the result of a query with a list parameter (`= ANY(%s)`) in a reference cycle until a full garbage collection. The
+   refresh thread now runs one: about 0.1 s, during which that worker answers nothing. This alone stayed at 430 to 580 MiB per worker.
+
+`MALLOC_ARENA_MAX=2` made no difference (737 and 723 MiB at the end), so the image does not set it. The refresh takes as long as before,
+5.1 and 5.0 s for 110 tags, and all 110 sets are identical. The first use of a single tag that is not kept yet takes up to 10 ms longer.
