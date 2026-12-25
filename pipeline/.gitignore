@@ -1,0 +1,65 @@
+# Crawled data (regenerable; anchored to repo root)
+data/
+# exception: curated (NOT regenerable) tag labels — user-reviewed source of truth
+!/data/
+/data/*
+!/data/canonical/
+/data/canonical/*
+!/data/canonical/tag_vocabulary_labels.json
+!/data/canonical/remediation_typmat_changed_rem2026q2.jsonl
+images/
+
+# Logs
+*.log
+logs/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.test-tmp/
+.tmp-tests-v11/
+.venv/
+.venv-divisare/
+.venv-images/
+.uv-python/
+venv/
+
+# Environment / secrets
+.env
+.env.*
+!.env.example
+!.env.make-web.example
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Claude Code — agent definitions + project docs are versioned;
+# only personal scratch plans are ignored
+.claude/plans/
+
+# Private planning docs (user-local memos)
+00_FLOW.md
+01_MAKE_DB.md
+.claude/scheduled_tasks.lock
+__pycache__/
+
+# Phase 15 — Reviewer self-heal escalation logs (per-cycle diagnoses)
+.claude/escalations/
+
+# DB Ops — local terminal snapshots can contain transient screen state
+.claude/ops/snapshots/
+# (.env.* above already covers .env.make-web; older .env.makeweb-* glob removed)
+
+# Scratch / sandbox temp dirs at repo root (2026-10-16 cleanup; old ones archived
+# to ../reference-crawling_archive_20261016/scratch)
+/.tmp*/
+/.pytest_tmp*/
+/.test-tmp*/
+/.blind_*/
+/.wp2*_*/
+/.uv-cache*/
+/tmp/
+/tmp*/
