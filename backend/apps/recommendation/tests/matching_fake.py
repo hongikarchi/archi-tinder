@@ -44,18 +44,20 @@ class FakeBuildings:
         if 'ORDER BY' in sql:
             self._rows = [(i,) for i in self.ids]
             return
-        select = sql.split('SELECT canonical_bld_id, ')[2].split('FROM canonical_v2_buildings')[0]
+        select = sql.split('SELECT canonical_bld_id, ')[1].split(' AS flags')[0]
         rest, columns = list(params), []
-        for i in range(select.count(' AS t')):
-            expr, select = select.split(f' AS t{i}', 1)
+        for expr in select.split(' || '):
             own, rest = rest[:expr.count('%s')], rest[expr.count('%s'):]
             hit = set()
             for p in own:
                 hit.update(self.members.get(p[0] if isinstance(p, list) else p, ()))
             columns.append(hit)
         everyone = self.ids + sorted(set().union(*columns) - set(self.ids))
-        self._rows = [(b, *[b in c for c in columns]) for b in everyone
+        self._rows = [(b, ''.join('01'[b in c] for c in columns)) for b in everyone
                       if any(b in c for c in columns)]
 
     def fetchall(self):
         return self._rows
+
+    def __iter__(self):
+        return iter(self._rows)

@@ -23,6 +23,7 @@ import FinishReportButton from '../components/FinishReportButton.tsx'
 import DiscoveryPromoteOverlay from '../components/DiscoveryPromoteOverlay.tsx'
 import { describePromoteError, promoteErrorText } from '../components/promoteError.ts'
 import overlayStyles from '../components/DiscoveryPromoteOverlay.module.css'
+import { preloadPhoto } from '../utils/preloadPhoto.ts'
 import { createDraftFeedbackQueue } from '../utils/draftFeedbackQueue.ts'
 
 // Module-level flag: false on full page reload (module not yet loaded), true after
@@ -31,6 +32,7 @@ import { createDraftFeedbackQueue } from '../utils/draftFeedbackQueue.ts'
 let _discoveryMountedOnce = false
 
 const PREFETCH_AT_REMAINING = 3   // fetch more when deck.length <= this
+const PHOTO_LOOK_AHEAD = 3        // cards behind the top one whose photo is requested early
 const TASTE_NUDGE_THRESHOLD = 10  // inject trigger card when draftLikeCount reaches this
 const DISCOVERY_LIKE_HARD_CAP = 50  // hard stop — block swiping, force Taste hand-off
 const DECK_CACHE_KEY = 'discovery_deck_v4' // v4: added gallery_srcset field (FRONT-UX-14-FIX) — invalidate pre-change cached decks
@@ -51,22 +53,7 @@ const FIRST_CARD_IMAGE_MAX_WAIT_MS = 3000
 
 // Resolves when the card's image is decoded/loaded, or after maxMs. Never rejects.
 function waitForCardImage(card, maxMs) {
-  const url = card?.image_url
-  if (!url) return Promise.resolve()
-  const ready = new Promise<void>(resolve => {
-    try {
-      const img = new Image()
-      if (card.image_srcset) img.srcset = card.image_srcset
-      img.src = url
-      if (typeof img.decode === 'function') {
-        img.decode().then(resolve, resolve)
-      } else {
-        img.onload = img.onerror = () => resolve()
-      }
-    } catch {
-      resolve()
-    }
-  })
+  const ready = preloadPhoto(card?.image_url, card?.image_srcset, { lookAhead: false })
   let timer: ReturnType<typeof setTimeout>
   const timeout = new Promise<void>(resolve => { timer = setTimeout(resolve, maxMs) })
   return Promise.race([ready, timeout]).finally(() => clearTimeout(timer))
@@ -120,35 +107,6 @@ function saveSeenIds(set) {
   } catch { /* quota exceeded — ignore */ }
 }
 
-/* ── Feature A: inject a high-priority <link rel="preload"> for the first
-     card image. This fires before React renders the <img> tag, letting the
-     browser start the network request while the deck is being populated.
-     Cache: one injected link per URL (idempotent). ────────────────────────── */
-const _preloadLinkCache = new Set()
-function injectFirstCardPreload(url) {
-  if (!url || _preloadLinkCache.has(url)) return
-  _preloadLinkCache.add(url)
-  try {
-    const link = document.createElement('link')
-    link.rel = 'preload'
-    link.as = 'image'
-    link.href = url
-    link.fetchPriority = 'high'
-    document.head.appendChild(link)
-  } catch { /* ignore — best-effort */ }
-}
-
-/* ── preloadImage helper ─────────────────────────────────────────────────── */
-function makeImagePreloader() {
-  const cache = new Set()
-  return function preload(url) {
-    if (!url || cache.has(url)) return
-    cache.add(url)
-    const img = new Image()
-    img.src = url
-  }
-}
-
 function getCardId(card) {
   return card?.canonical_bld_id || card?.image_id || card?.building_id || null
 }
@@ -174,7 +132,6 @@ export default function DiscoveryPage({ showToast, onLogout }) {
   const isActiveRef = useRef(true)
   const requestIdRef = useRef(0)
   const fetchingRef = useRef(false)
-  const preloadRef = useRef(makeImagePreloader())
   const cardRef = useRef(null)
   // triggerShownRef: true once the trigger card has been injected this session
   const triggerShownRef = useRef(false)
@@ -406,19 +363,6 @@ export default function DiscoveryPage({ showToast, onLogout }) {
       const result = await fetchDiscoveryFeed(bufferIds)
       if (!isActiveRef.current || requestId !== requestIdRef.current) return
 
-      // Feature A: immediately inject a high-priority <link rel="preload"> for
-      // the first card's image_url so the browser starts fetching before React
-      // renders the <img> tag. This fires concurrently with the deck state update.
-      if (reset && result.cards[0]?.image_url) {
-        injectFirstCardPreload(result.cards[0].image_url)
-      }
-
-      // Preload the first few images so subsequent cards render with image cached
-      const preload = preloadRef.current
-      for (const c of result.cards.slice(0, 3)) {
-        if (c?.image_url) preload(c.image_url)
-      }
-
       setDeck(prev => (reset ? result.cards : [...prev, ...result.cards]))
     } catch (err) {
       if (!isActiveRef.current || requestId !== requestIdRef.current) return
@@ -461,6 +405,12 @@ export default function DiscoveryPage({ showToast, onLogout }) {
     } catch {
       // sessionStorage quota exceeded or unavailable — ignore
     }
+  }, [deck])
+
+  // Ask for the next cards' photos ahead of time. The next one alone (mounted
+  // under the top card) gets a single swipe of lead, less than a fresh photo takes.
+  useEffect(() => {
+    deck.slice(1, 1 + PHOTO_LOOK_AHEAD).forEach(c => preloadPhoto(c?.image_url, c?.image_srcset))
   }, [deck])
 
   const topCard = deck[0] || null

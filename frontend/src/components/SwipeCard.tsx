@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useImageTelemetry } from '../hooks/useImageTelemetry.ts'
 import { useTranslation } from '../i18n/index.ts'
 import { useCardSize } from '../hooks/useCardSize.ts'
+import { preloadPhoto } from '../utils/preloadPhoto.ts'
 import type { SwipeCardData } from '../types/api.ts'
 
 /**
@@ -35,31 +36,6 @@ const COVER_CROP_MAX = 0.25
 const GLIDE_DURATION_MS = 450
 function easeInOutCubic(t: number) {
   return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2
-}
-
-// FRONT-UX-14-R6 — module-level Set-cached preloader for gallery images.
-// Warms the adjacent gallery image's decode ahead of the glide that will
-// reveal it, so the destination frame doesn't paint mid-decode. (R6's
-// original comment attributed the R5 stutter to this decode landing on the
-// main thread mid-rAF-step; R7's empirical trace corrected that — the R5
-// stutter was actually its own PREFERS_REDUCED_MOTION guard short-circuiting
-// to an instant jump, not decode collision. Preloading is still good
-// practice and stays regardless.)
-//
-// srcset (optional 2nd arg): the gallery <img> renders card.gallery_srcset[i]
-// (a plain 1x/2x density descriptor — no `sizes` attr on either side, so the
-// candidate the browser picks for a bare Image() matches the mounted <img>
-// exactly). Without passing it through, the preload would warm the un-sized
-// `src` while the real <img> renders a differently-sized srcset candidate —
-// two different downloads, decode collision still there. Keyed by url only
-// (matches the mounted image's identity); srcset rides along when present.
-const galleryPreloaded = new Set<string>()
-export function preloadImg(url?: string | null, srcset?: string | null) {
-  if (!url || galleryPreloaded.has(url)) return
-  galleryPreloaded.add(url)
-  const i = new Image()
-  if (srcset) i.srcset = srcset
-  i.src = url
 }
 
 /**
@@ -161,7 +137,7 @@ export default function SwipeCard({ card, onGalleryClose }: SwipeCardProps) {
     // an already-decoded frame.
     const gal = card.gallery || []
     const galSrcset = card.gallery_srcset || []
-    gal.slice(0, 3).forEach((url, i) => preloadImg(url, galSrcset[i]))
+    gal.slice(0, 3).forEach((url, i) => preloadPhoto(url, galSrcset[i], { lookAhead: i > 0 }))
   }
   function closeGallery() { setShowGallery(false); onGalleryClose && onGalleryClose() }
 
@@ -177,7 +153,11 @@ export default function SwipeCard({ card, onGalleryClose }: SwipeCardProps) {
     dragStart.current = null
     if (dx < TAP_THRESHOLD && dy < TAP_THRESHOLD && dt < 300) {
       if (showGallery) closeGallery()
-      else setIsExpanded(v => !v)
+      else {
+        setIsExpanded(v => !v)
+        // The details hold the gallery button: ask for its first picture now.
+        preloadPhoto(card.gallery?.[0], card.gallery_srcset?.[0])
+      }
     }
   }
 
@@ -414,8 +394,8 @@ export default function SwipeCard({ card, onGalleryClose }: SwipeCardProps) {
         const target = Math.min(Math.max(targetIndex * cardHeightRef.current, 0), maxScroll)
         animateScroll(el, target)
         const galSrcset = card.gallery_srcset || []
-        preloadImg(gallery[targetIndex + 1], galSrcset[targetIndex + 1])
-        preloadImg(gallery[targetIndex - 1], galSrcset[targetIndex - 1])
+        preloadPhoto(gallery[targetIndex + 1], galSrcset[targetIndex + 1])
+        preloadPhoto(gallery[targetIndex - 1], galSrcset[targetIndex - 1])
       }
     }
     window.addEventListener('keydown', onKeyDown)

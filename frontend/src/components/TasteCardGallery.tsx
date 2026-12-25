@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { computeFit, preloadImg } from './SwipeCard.tsx'
+import { computeFit } from './SwipeCard.tsx'
+import { preloadPhoto } from '../utils/preloadPhoto.ts'
 import { isTypingTarget } from '../utils/tasteStart.ts'
 import { useImageTelemetry } from '../hooks/useImageTelemetry.ts'
 import fb from './TasteFeedback.module.css'
@@ -126,8 +127,8 @@ export default function TasteCardGallery({ card, active, onClose, closeLabel }: 
       const idx = Math.round(base / h) + (e.key === 'ArrowDown' ? 1 : -1)
       animateScroll(el, Math.min(Math.max(idx * h, 0), maxScroll))
       const srcset = card.gallery_srcset || []
-      preloadImg(gallery[idx + 1], srcset[idx + 1])
-      preloadImg(gallery[idx - 1], srcset[idx - 1])
+      preloadPhoto(gallery[idx + 1], srcset[idx + 1])
+      preloadPhoto(gallery[idx - 1], srcset[idx - 1])
     }
     window.addEventListener('keydown', onKeyDown)
     return () => { window.removeEventListener('keydown', onKeyDown); cancelGlide(true) }
