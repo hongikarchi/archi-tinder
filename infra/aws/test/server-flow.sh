@@ -3,6 +3,7 @@
 #   server-flow.sh first     what `up all` does: nothing pasted yet, empty databases, the API answers
 #   server-flow.sh copy      secrets, the reader, both copies, going live, the refusals after it
 #   server-flow.sh api       a broken image, the way back, two commands at once, a stop half way, the photos
+#   server-flow.sh migrate   the tables of an older image become those of the new one, and the older image goes on working
 #   server-flow.sh back      Neon gets everything back
 #   server-flow.sh leaks     no made-up secret in any output, log or command line so far
 # shellcheck disable=SC2016   # the dollars below are meant as they are
@@ -32,7 +33,7 @@ first)
     expect 0 'ready: Docker' setup
     expect 0 'logins and grants: done' databases
     expect 0 'archi_data: exists' databases
-    expect 0 'there is no secret archi/railway-env yet' google-client-id
+    expect 0 'there is no secret archi/railway-env yet' site-settings
     expect 0 'GEMINI_API_KEY: missing' api $images:one
     same 'the API answers' "$(site /api/v1/meta/roles/)" 200
     same 'it answers no other name' "$(docker exec archi-setup-server curl -s -H 'Host: other.example.com' http://127.0.0.1:8000/api/v1/meta/roles/ -o /dev/null -w '%{http_code}')" 400
@@ -93,6 +94,26 @@ api)
     for _ in {1..30}; do sleep 2; [ "$(site /api/v1/meta/roles/ 2>/dev/null)" != 200 ] || break; done
     same 'after a restart of the machine the API and Redis run again' "$(docker exec archi-setup-server docker ps --format '{{.Names}}' | sort | xargs)" 'api redis'
     ./server-names.sh ;;
+migrate)
+    follows="SELECT count(*) FROM pg_class WHERE relname = 'social_userfollow'"
+    expect 0 'healthy: two' start
+    expect 1 'plan or apply?' migrate $images:new
+    expect 0 'messaging.0002_follow_replaces_contact_request' migrate plan $images:new
+    same 'plan changes nothing' "$(sql rds user_data -c "$follows")" 0
+    sql rds user_data -c BEGIN -c 'SELECT 1 FROM accounts_userprofile LIMIT 1' -c 'SELECT pg_sleep(20)' >/dev/null </dev/null & sleep 1
+    expect 1 'lock timeout' migrate apply $images:new
+    same 'the API still answers' "$(site /api/v1/meta/roles/)" 200
+    wait
+    expect 0 'follows created' migrate apply $images:new
+    expect 0 'No migrations to apply' migrate apply $images:new
+    expect 0 'No planned migration operations' migrate plan $images:new
+    same "the API's login may use every table" "$(sql rds user_data -c "SELECT count(*) FROM pg_class WHERE relkind = 'r' AND relnamespace = 'public'::regnamespace
+        AND NOT (has_table_privilege('make_web_app', oid, 'SELECT') AND has_table_privilege('make_web_app', oid, 'INSERT')
+             AND has_table_privilege('make_web_app', oid, 'UPDATE') AND has_table_privilege('make_web_app', oid, 'DELETE'))")" 0
+    same 'its settings are for root only' "$(docker exec archi-setup-server stat -c '%a %U' /run/archi/migrate.env)" '600 root'
+    expect 0 'healthy: new' api $images:new
+    same 'Kakao comes back to the site' "$(docker exec archi-setup-server docker exec api printenv KAKAO_REDIRECT_URIS)" https://site.example.com/auth/kakao/callback
+    expect 0 'healthy: two' api-back ;;
 back)
     for name in neon-owner neon-owner-buildings; do forget $name; done
     expect 1 'the secret archi/neon-owner is needed' back-buildings

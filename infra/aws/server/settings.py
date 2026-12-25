@@ -3,9 +3,10 @@
     settings.py check               what is missing in what was pasted, or is still a Railway reference
     settings.py api FILE [strict]   settings of the API container: Railway's, with those of AWS on top. What Railway's text
                                     lacks is named and left out; "strict" stops instead
+    settings.py migrate FILE        the same with the login that owns the tables
     settings.py databases FILE      settings of backend/aws-move for making the empty databases. They do not lead to Neon
     settings.py move FILE           settings of backend/aws-move for the copy: Neon and R2 as the source
-    settings.py google-client-id    the one value that every visitor's browser gets anyway
+    settings.py site                the two values that every visitor's browser gets anyway
     settings.py mask DIR            stdin to stdout, with every secret of DIR/*.env blotted out
 
 The addresses of the stacks come in the environment: SITE, PICTURES, DATABASE, AVATARS, WORKS (archi.sh sends them).
@@ -21,15 +22,16 @@ import sys
 
 REGION = 'ap-northeast-2'
 S3 = f'https://s3.{REGION}.amazonaws.com'
-# What the code of `main` cannot do without in production, and what the move reads from Railway's settings.
+# What the code cannot do without in production, and what the move reads from Railway's settings.
 NEEDED = ['DJANGO_SECRET_KEY', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'LLM_PROVIDER', 'GEMINI_API_KEY', 'OPENAI_API_KEY', 'HF_TOKEN']
 NEEDED_TO_MOVE = ['DB_HOST', 'DB_NAME', 'BUILDINGS_DB_HOST', 'BUILDINGS_DB_NAME', 'R2_ENDPOINT_URL', 'R2_ACCESS_KEY_ID',
                   'R2_SECRET_ACCESS_KEY', 'R2_AVATAR_BUCKET', 'AVATAR_PUBLIC_BASE_URL']
-# Read by `main` too, but it runs without them: with a default, or with one feature off.
+# Read by the code too, but it runs without them: with a default, or with one feature off.
 OPTIONAL = ['ADMIN_EMAILS', 'R2_WORKS_BUCKET', 'WORKS_PUBLIC_BASE_URL', 'OPENAI_TEXT_MODEL', 'OPENAI_REASONING_EFFORT',
-            'OPENAI_STRICT_SCHEMA', 'LLM_IMAGE_PROVIDER', 'OPENAI_IMAGE_MODEL', 'OPENAI_IMAGE_QUALITY', 'GEMINI_TEXT_MODEL',
+            'LLM_IMAGE_PROVIDER', 'OPENAI_IMAGE_MODEL', 'OPENAI_IMAGE_QUALITY', 'GEMINI_TEXT_MODEL',
             'GEMINI_TEXT_MODEL_FALLBACK', 'GEMINI_IMAGE_MODEL', 'GEMINI_IMAGE_MODEL_FALLBACK', 'GEMINI_IMAGE_FORMAT',
-            'GEMINI_THINKING_BUDGET', 'PREWARM_ENABLED', 'STAGE_DECOUPLE_ENABLED', 'PERF_TIMING_ENABLED', 'MESSAGING_ENABLED',
+            'TYPESAFE_API_KEY', 'JEV_MODEL', 'JEV_TIMEOUT_SECONDS', 'PREWARM_ENABLED', 'PERF_TIMING_ENABLED', 'MESSAGING_ENABLED',
+            'FOLLOW_ENABLED',
             'GITHUB_REPO', 'GITHUB_TOKEN', 'OPENAI_ADMIN_KEY', 'CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_ACCOUNT_ID', 'DEV_LOGIN_SECRET',
             'KAKAO_CLIENT_ID', 'KAKAO_CLIENT_SECRET', 'NAVER_CLIENT_ID', 'NAVER_CLIENT_SECRET', 'DB_POOL_ENABLED', 'DB_POOL_MIN_SIZE',
             'DB_POOL_TIMEOUT']
@@ -171,7 +173,7 @@ def check():
         print(f'Neon is read as {neon_login(which)[0]}{which and ", archi_data"}: its password is there')
 
 
-def api(path, strict=''):
+def api_settings(strict):
     env = {n: v for n, v in railway(NEEDED, strict == 'strict').items() if not n.startswith('RAILWAY_')}
     if 'DJANGO_SECRET_KEY' not in env:
         env['DJANGO_SECRET_KEY'] = secrets.token_urlsafe(50)
@@ -187,13 +189,22 @@ def api(path, strict=''):
         'R2_ENDPOINT_URL': S3, 'R2_REGION': REGION, 'R2_ACCESS_KEY_ID': key['id'], 'R2_SECRET_ACCESS_KEY': key['secret'],
         'R2_AVATAR_BUCKET': os.environ['AVATARS'], 'AVATAR_PUBLIC_BASE_URL': os.environ['PICTURES'],
         'R2_WORKS_BUCKET': os.environ['WORKS'], 'WORKS_PUBLIC_BASE_URL': os.environ['PICTURES'],
+        'KAKAO_REDIRECT_URIS': os.environ['SITE'] + '/auth/kakao/callback',
     })
     for name in [n for n, v in env.items() if is_open(v)]:
         if strict and name in OPTIONAL:
             sys.exit(f'STOPPED: in archi/railway-env\n    {name}: still a Railway reference, paste its value instead')
         print(f'left out, a Railway reference: {name}')
         del env[name]
-    write(path, env)
+    return env
+
+
+def api(path, strict=''):
+    write(path, api_settings(strict))
+
+
+def migrate(path):
+    write(path, {**api_settings('strict'), 'DB_USER': 'archi_admin', 'DB_PASSWORD': password('db-admin')})
 
 
 def target():
@@ -259,7 +270,8 @@ def mask(folder):
 
 if __name__ == '__main__':
     what, *rest = sys.argv[1:]
-    if what == 'google-client-id':
-        print(railway(['GOOGLE_CLIENT_ID'], strict=False).get('GOOGLE_CLIENT_ID', ''))
+    if what == 'site':
+        env = railway(['GOOGLE_CLIENT_ID', 'KAKAO_CLIENT_ID'], strict=False)
+        print(f"VITE_GOOGLE_CLIENT_ID={env.get('GOOGLE_CLIENT_ID', '')}\nVITE_KAKAO_REST_KEY={env.get('KAKAO_CLIENT_ID', '')}")
     else:
-        {'check': check, 'api': api, 'databases': databases, 'move': move, 'mask': mask}[what](*rest)
+        {'check': check, 'api': api, 'migrate': migrate, 'databases': databases, 'move': move, 'mask': mask}[what](*rest)

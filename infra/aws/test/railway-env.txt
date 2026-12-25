@@ -18,7 +18,7 @@ LLM_PROVIDER=openai
 GEMINI_API_KEY = "made-up-gemini-key"
 OPENAI_API_KEY="made-up-openai-key=="
 HF_TOKEN=made_up_hf_token
-OPENAI_STRICT_SCHEMA="{"unmarked": "quotes"}"
+OPENAI_TEXT_MODEL="{"unmarked": "quotes"}"
 EMPTY=
 R2_ENDPOINT_URL="http://source-files.test:8333"
 R2_ACCESS_KEY_ID=local

@@ -50,23 +50,6 @@ def call(what, method, path, body=None, status=200, expect=lambda d: True, kind=
     return answer
 
 
-def stream(what, query):
-    """Read the search stream as the site does, and note when each event arrives."""
-    request = urllib.request.Request(BASE + 'parse-query/stream/', data=json.dumps({'query': query}).encode(), headers={
-        'Content-Type': 'application/json', 'Accept': 'text/event-stream', 'Authorization': f'Bearer {token}'})
-    began, seen, last = time.monotonic(), [], None
-    with urllib.request.urlopen(request, timeout=170) as response:
-        for line in response:
-            if line.startswith(b'event:'):
-                seen.append((line.split()[1].decode(), round(time.monotonic() - began, 2)))
-            elif line.startswith(b'data:'):
-                last = json.loads(line[5:])
-    names = [name for name, _ in seen]
-    times = sorted({t for _, t in seen})
-    check(f'{what}: {seen}', names[-1] == 'final' and 'results' in names and len(last['results']) == 20 and len(times) > 1,
-          str(last)[:300], time.monotonic() - began)
-
-
 def sql(host, database, user, password, statement, args=()):
     with psycopg.connect(host=host, dbname=database, user=user, password=password) as conn:
         return conn.execute(statement, args).fetchall()
@@ -97,19 +80,18 @@ token = signed['access']
 signed = call('renew the sign-in', 'POST', 'auth/token/refresh/', {'refresh': signed['refresh']}, expect=lambda d: d['access'],
               signed_in=False)
 token = signed['access']
-found = call('search', 'POST', 'parse-query/', {'query': '일본의 노출 콘크리트 미술관'},
-             expect=lambda d: len(d['results']) == 20 and not d['is_fallback'] and d['structured_filters'].get('program') == 'Museum')
-stream('search, streamed', 'brutalist concrete museum in Japan')
+found = call('search', 'POST', 'taste/recognize/', {'text': '일본의 콘크리트 미술관'},   # without a key: the local dictionary
+             expect=lambda d: d['source'] == 'dictionary' and len(d['cards']) == 3 and {'use', 'country', 'material'} <= {t['axis'] for t in d['tags']})
 call('discovery', 'GET', 'discovery/', expect=bool)
 call('a hidden building is left out', 'POST', 'images/batch/', {'canonical_bld_ids': ['bld_000001', min(hidden)]},
      expect=lambda d: [c['canonical_bld_id'] for c in d] == ['bld_000001'])
 session = call('start swiping', 'POST', 'analysis/sessions/', {
-    'name': '', 'filters': found['structured_filters'], 'filter_priority': found['filter_priority'],
-    'seed_ids': [c['canonical_bld_id'] for c in found['results']], 'raw_query': '일본의 노출 콘크리트 미술관'}, 201, lambda d: d['next_image'])
+    'name': '', 'raw_query': '일본의 콘크리트 미술관', 'taste_tags': found['tags'],
+    'start_ids': [c['card']['canonical_bld_id'] for c in found['cards']]}, 201, lambda d: d['next_image'])
 path, card, n, slowest, done = f'analysis/sessions/{session["session_id"]}/', session['next_image'], 0, 0, False
-began = time.monotonic()
-while card and not done and n < 40:   # like what is brutalist, until the server says the taste is found
-    like = card['canonical_bld_id'] == '__action_card__' or (card.get('metadata') or {}).get('axis_style') == 'Brutalist' or n % 3 == 0
+began, style = time.monotonic(), card['metadata']['axis_style']
+while card and not done and n < 40:   # like the style of the first card, until the server says the taste is found
+    like = card['canonical_bld_id'] == '__action_card__' or (card.get('metadata') or {}).get('axis_style') == style
     request = urllib.request.Request(BASE + path + 'swipes/', data=json.dumps({
         'canonical_bld_id': card['canonical_bld_id'], 'action': 'like' if like else 'dislike', 'idempotency_key': f'k{n}'}).encode(),
         headers={'Content-Type': 'application/json', 'Authorization': f'Bearer {token}'})
