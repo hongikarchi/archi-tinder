@@ -316,7 +316,8 @@ export default function App() {
     }
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // imagePreloadCache = photos ready to paint: the swipe handler swaps instantly only to those.
+  // imagePreloadCache = photos the swipe handler may swap to instantly: ready to paint,
+  // or skipped in data-saver mode (the card then loads its own photo; no spinner path).
   function preloadImage(card, { lookAhead = true } = {}) {
     const url = card?.image_url
     if (!url || imagePreloadCache.current.has(url)) return Promise.resolve()

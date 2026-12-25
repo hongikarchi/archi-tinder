@@ -410,7 +410,7 @@ export default function DiscoveryPage({ showToast, onLogout }) {
   // Ask for the next cards' photos ahead of time. The next one alone (mounted
   // under the top card) gets a single swipe of lead, less than a fresh photo takes.
   useEffect(() => {
-    deck.slice(1, 1 + PHOTO_LOOK_AHEAD).forEach(c => preloadPhoto(c.image_url, c.image_srcset))
+    deck.slice(1, 1 + PHOTO_LOOK_AHEAD).forEach(c => preloadPhoto(c?.image_url, c?.image_srcset))
   }, [deck])
 
   const topCard = deck[0] || null
