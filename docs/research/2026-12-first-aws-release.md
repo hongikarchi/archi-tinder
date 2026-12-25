@@ -1,6 +1,6 @@
 # First release on AWS: what waits on develop
 
-**Date** 2026-12-26 · production = `main` c3ec3c8 plus the AWS patch · develop = 71338ca. How to release:
+**Date** 2026-12-26 · production = `main` c3ec3c8 plus the AWS patch · develop = db9591c. How to release:
 [deploy.md](../runbooks/deploy.md).
 
 ## 1. The seven migrations
@@ -51,3 +51,20 @@ No longer read: `GEMINI_THINKING_BUDGET`, `OPENAI_STRICT_SCHEMA`, `STAGE_DECOUPL
 
 - `send_contest_deadline_reminders` is meant to run daily at 09:00 in Korea. Nothing on AWS starts it.
 - The admin page's deploy panel reads `RAILWAY_*` values, which do not exist on AWS, and its service list still names the old hosts.
+
+## 4. Start-up and memory
+
+All 39,478 buildings (made-up rows), amd64, 2 processors, three workers. Memory is the workers' share (PSS) together. The server
+has 2 GB, shared with Redis (at most 128 MB) and the system, and 2 GB of swap.
+
+| Image | First answer | Warm-up in the background | At rest | After 12 smoke tests |
+|---|---|---|---|---|
+| `main` | 4 s | 0.8 s | 559 MiB | not measured |
+| develop before #531 | 4 s | 1.1 s | 585 to 633 MiB | 747 MiB |
+| develop db9591c | 3 s | 7.8 s, of which tag matches 6.7 s | 843 to 860 MiB | 970 MiB |
+| the same, tag matches refreshed every 15 s instead of 30 min | | | 848 MiB | 1,497 MiB, still rising (9 tests) |
+
+The matches themselves take 3 MiB per worker. The rest is left over from fetching them: the refresh asks for all 106 tags in one
+query. Twenty tags per query, with the freed memory handed back (`malloc_trim`) after the warm-up and after each refresh, gave 749 MiB
+at rest and 1,009 MiB after 12 tests with the same 15 s. That change is not made here; it belongs in `taste_start/matching.py`.
+No worker was killed in any run. How it goes on over days is not known: watch the server's memory after the release.

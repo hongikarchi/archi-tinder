@@ -63,7 +63,7 @@ $C exec -T tools python /aws-image/long_calls.py                 # 3 minutes
 $C --profile seed down -v
 ```
 
-The results below are those of `main` c3ec3c8. develop 71338ca, 2026-12-26: 19 of 19 on ARM through the stand-in and on
+The results below are those of `main` c3ec3c8. develop db9591c, 2026-12-26: 19 of 19 on ARM through the stand-in and on
 amd64 straight (its search has no streamed form any more). The migrations before it: [2026-12-first-aws-release.md](2026-12-first-aws-release.md).
 
 | Check | Result |
@@ -168,7 +168,7 @@ The works bucket needs a CORS rule that allows `PUT` from the site's address.
 ## 5. Not tested
 
 - A real ARM processor: speed, start-up time (113 s emulated) and memory without emulation.
-- Memory with all buildings: the example data has 2,763 of them.
+- Memory with all buildings, for `main`'s image beyond start-up. develop's: [2026-12-first-aws-release.md](2026-12-first-aws-release.md) §4.
 - Real S3, CloudFront, RDS, TLS to the database, and access through a server role.
 - Real OpenAI and Gemini from this image.
 - Google sign-in (needs the site's real address registered at Google).
