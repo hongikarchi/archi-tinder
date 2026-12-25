@@ -1,6 +1,6 @@
-# requirements.txt as PyPI stood at the last production build (2026-10-11, taken from the deploy date, not read from Railway),
+# requirements.txt as PyPI stood on 2026-10-11, the day of the last production build before the move to AWS,
 # except django, pillow and certifi: their newest versions of 2026-12-25.
-# Made with uv 0.9.20, same result for aarch64 and x86_64:
+# Make it again whenever requirements.txt changes (docs/runbooks/deploy.md). Made with uv 0.9.20, same result for aarch64 and x86_64:
 #   uv pip compile requirements.txt --python-version 3.12 --python-platform aarch64-unknown-linux-gnu \
 #     --exclude-newer 2026-10-11T02:00:00Z --exclude-newer-package django=2026-12-25T00:00:00Z \
 #     --exclude-newer-package pillow=2026-12-25T00:00:00Z --exclude-newer-package certifi=2026-12-25T00:00:00Z \
@@ -28,9 +28,7 @@ googleapis-common-protos==1.75.5
 gunicorn==26.2.0
 h11==0.16.0
 httpcore==1.0.9
-httpcore2==2.13.1
 httpx==0.28.1
-httpx2==2.13.1
 idna==3.20
 iniconfig==2.3.1
 jiter==0.17.0
@@ -38,7 +36,7 @@ jmespath==1.1.0
 joblib==1.6.0
 narwhals==2.27.1
 numpy==2.5.4
-openai==3.28.0
+openai==2.54.0
 opentelemetry-api==1.45.1
 packaging==26.3
 pgvector==0.5.1
@@ -70,7 +68,7 @@ sniffio==1.3.1
 sqlparse==0.6.0
 tenacity==9.1.4
 threadpoolctl==3.7.0
-truststore==0.10.4
+tqdm==4.70.1
 typing-extensions==4.16.0
 typing-inspection==0.4.4
 urllib3==2.8.0
