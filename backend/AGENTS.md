@@ -16,21 +16,22 @@ Loaded on top of the root `AGENTS.md` when working under `backend/`.
 - Two aliases. `'default'` = app DB `user_data` (`DB_*`): ORM + migrations.
   `'buildings'` = Make-DB-owned `archi_data` (`BUILDINGS_DB_*`): read-only raw SQL
   via `connections['buildings']`; never ORM, never migrate (`config/db_router.py`).
-- Neon Postgres, `sslmode=require`, psycopg 3 (`psycopg[binary,pool]`) with Django's
+- PostgreSQL (production: RDS, local: Neon), `sslmode=require`, psycopg 3 (`psycopg[binary,pool]`) with Django's
   built-in pool (`OPTIONS['pool']`, `CONN_MAX_AGE=0`). Raw SQL: `= ANY(%s)` with a
   Python list, never tuple `IN %s`; literal `%` → `%%`; no `psycopg2` imports.
 - Any thread you spawn that touches a DB must call `connections.close_all()` in a
   `finally` (returns the pooled connection; a missed call leaks a pool slot).
-- `BUILDINGS_DB_HOST` stays on the direct Neon endpoint (not the pooler): the
+- Locally `BUILDINGS_DB_HOST` stays on the direct Neon endpoint (not the pooler): the
   HNSW `iterative_scan=strict_order` startup option needs it.
 - Roles: runtime `make_web_app` (no DDL, no role mgmt), buildings `make_web`
-  (SELECT-only). Migrations run as `neondb_owner` through `make migrate-local`
-  (local child branch) and `make migrate-prod` (production, post-deploy). Nothing
+  (SELECT-only). Migrations run as the owner: `neondb_owner` through
+  `make migrate-local` (local child branch), production per
+  `docs/runbooks/deploy.md` §4. Nothing
   auto-migrates anywhere. Never put `neondb_owner` in `.env`. Create roles with
   psql `CREATE ROLE … NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION
   NOBYPASSRLS`, not `neonctl roles create`.
-- Local `.env` points at a Neon child branch; production hostname contains
-  `broad-hat` — never use it locally. Setup: `docs/runbooks/local-setup.md`.
+- Local `.env` points at a Neon child branch, never at the parent, whose hostname
+  contains `broad-hat`. Setup: `docs/runbooks/local-setup.md`.
 
 ## Building data
 - `canonical_bld_id` only; `is_publishable = true` on every building query;

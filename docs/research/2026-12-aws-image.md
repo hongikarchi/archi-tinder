@@ -46,13 +46,13 @@ commit da5cbed.
 
 `backend/aws-image/`: `compose.yml` (project `archi-image`, no internet), `nginx.conf` + `site.conf` (CloudFront),
 `stub.py` (OpenAI and Gemini, late or failing on request), `smoke.py`, `long_calls.py`, `keepalive.py`.
-The database image and the example data come from the rehearsal, `backend/aws-move/` on
-`feature/claude-aws-move-rehearsal`. `REHEARSAL` is a folder with an export of that branch; in its copy of
+The database image and the example data come from the rehearsal, `backend/aws-move/`.
+`REHEARSAL` is a folder with an export of this repository; in its copy of
 `make_user_data.py` the size of the one big file is cut from 230 MB to 300 KB. `SITE` is the site, built with
 `VITE_API_BASE_URL=/api/v1` and a dummy `VITE_GOOGLE_CLIENT_ID`.
 
 ```bash
-export MSYS_NO_PATHCONV=1 REHEARSAL=<folder> SITE=<dist folder>
+export MSYS_NO_PATHCONV=1 REHEARSAL=<folder> SITE=<dist folder> TAG=develop   # images :develop-arm64 and :develop-amd64
 C="docker compose -f backend/aws-image/compose.yml"
 $C up -d --wait source-db source-files redis
 for s in seed-roles seed-buildings seed-people; do $C --profile seed run --rm --no-deps -T $s; done
@@ -62,6 +62,9 @@ $C exec -T tools python /aws-image/keepalive.py api-arm64:8000
 $C exec -T tools python /aws-image/long_calls.py                 # 3 minutes
 $C --profile seed down -v
 ```
+
+The results below are those of `main` c3ec3c8. develop 71338ca, 2026-12-26: 19 of 19 on ARM through the stand-in and on
+amd64 straight (its search has no streamed form any more). The migrations before it: [2026-12-first-aws-release.md](2026-12-first-aws-release.md).
 
 | Check | Result |
 |---|---|

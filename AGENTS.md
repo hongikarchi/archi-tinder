@@ -36,7 +36,8 @@ responsiveness). Theory in `docs/algorithm.md`.
 
 GitHub Flow with a `develop` integration branch.
 
-- `main` — production (Railway + Vercel auto-deploy). PR-only, force-push blocked.
+- `main` — what production is built from (AWS; a merge alone deploys nothing,
+  `docs/runbooks/deploy.md`). PR-only, force-push blocked.
 - `develop` — integration. PR + status check. Sole-admin CODEOWNERS makes Code
   Owner review self-unsatisfiable → admin squash-merge (`gh pr merge --admin`).
 - `feature/<role>-<topic>` — work branches. Roles: `algo-` (A, algorithm),
@@ -50,9 +51,9 @@ GitHub Flow with a `develop` integration branch.
 3. **Never `git push origin main|develop`.** Pushes go from `feature/*`; `develop`
    via PR; `main` via a separate develop→main PR.
 4. **Never `--force`, `--force-with-lease`, `--no-verify`, `rebase -i`,
-   `reset --hard` on shared branches.** Single carve-out: the post-deploy
-   force-reset of `origin/develop` to `origin/main` (Bug #5), only in the
-   deploy window, only per `docs/runbooks/deploy.md` §4.
+   `reset --hard` on shared branches.** The post-deploy force-reset of
+   `origin/develop` is suspended: it would drop the history of `pipeline/`.
+   What replaces it is an open decision, `docs/runbooks/deploy.md` §5.
 5. **PRs target `develop`.** `develop → main` is a deploy, needs a deploy keyword.
 6. **Once per clone:** `./tools/install-hooks.sh` (migration-numbering pre-push hook).
 7. **Concurrent workers share carefully.** A separate clone per worker is
@@ -128,8 +129,7 @@ industries outside architecture (interior, landscape, furniture).
 4. **Honest matching > engagement metrics** — never trade taste quality for
    session length or swipe count.
 5. **External-dependency restraint** — extend Gemini / OpenAI / HuggingFace /
-   Cloudflare R2 / Neon / Railway / Vercel before adding a service; new ones need
-   user approval.
+   AWS / Cloudflare / Neon before adding a service; new ones need user approval.
 6. **Two sources of truth for the algorithm** — design intent and phase semantics:
    `docs/algorithm.md`; parameter values: `backend/config/settings.py`
    RECOMMENDATION (the doc's table is synced from code, never the reverse).
@@ -161,8 +161,9 @@ tools/        make targets + git/validation scripts
 docs/         runbooks, decision records, research, reference
 ```
 
-Production: Railway (API, Singapore) + Vercel (frontend) + Neon Postgres
-(`user_data` app DB + `archi_data` buildings DB) + Cloudflare R2 + Redis.
+Production: AWS in Seoul, one server with the API and Redis, RDS PostgreSQL
+(`user_data` app DB + `archi_data` buildings DB), CloudFront + S3 (site, photos):
+`infra/aws/RUN.md`. Local development uses Neon branches.
 Google login = auth-code flow (`VITE_GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_SECRET`).
 
 ## Conventions summary
@@ -173,7 +174,7 @@ Google login = auth-code flow (`VITE_GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_SECRET`)
   `frontend/AGENTS.md`.
 - **Backend**: Django 5.2 / Python 3.12; trailing slashes on every URL; psycopg 3
   pool; two `DATABASES` aliases; runtime DB role has no DDL (migrations are an
-  operator step via `make migrate-local` / `make migrate-prod`). Detail:
+  operator step: `make migrate-local`, production per the deploy runbook). Detail:
   `backend/AGENTS.md`.
 - **Both OSes**: Windows and macOS are supported. Run commands through `make`
   (`make dev`, `make backend`, `make frontend`, `make test-local`); never hand-type

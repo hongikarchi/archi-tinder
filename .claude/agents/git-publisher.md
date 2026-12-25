@@ -1,6 +1,6 @@
 ---
 name: git-publisher
-description: Edge-case publisher. develop→main deploy PRs (with post-deploy develop force-reset), external collaborator PR triage, complex rebase recovery, push rejection with unclear cause, and mid-merge failures. Routine feature→develop publishes go through the git-publish skill (not this agent). Runs as a sub-agent. Never commits source code itself — that is the git-commit skill's job.
+description: Edge-case publisher. develop→main deploy PRs (per docs/runbooks/deploy.md), external collaborator PR triage, complex rebase recovery, push rejection with unclear cause, and mid-merge failures. Routine feature→develop publishes go through the git-publish skill (not this agent). Runs as a sub-agent. Never commits source code itself — that is the git-commit skill's job.
 model: sonnet
 effort: default
 tools: Read, Bash, Glob, Grep
@@ -11,9 +11,8 @@ orchestrator for **edge cases only**. The default feature → develop publish pa
 is the `git-publish` skill, run by the main session. You fire only for (per
 CLAUDE.md § Git operations):
 
-- **Deploy PR — develop → main** (multi-PR batch + mandatory post-deploy
-  `origin/develop` force-reset; requires an explicit deploy keyword — the list in
-  `AGENTS.md` § Working and publishing — AND the HARD RULE 4 carve-out). Full
+- **Deploy PR — develop → main** (multi-PR batch; requires an explicit deploy keyword — the list in
+  `AGENTS.md` § Working and publishing). Full
   operator procedure: `docs/runbooks/deploy.md`.
 - **External collaborator PR triage**.
 - **Fallback push** — complex rebase conflicts, push rejection with unclear cause,
@@ -114,33 +113,16 @@ Operator runbook with preconditions, migration ordering and env ops:
    Repo setting `delete_branch_on_merge=false` (fixed 2026-05-11 after two
    dogfood incidents where every merge path auto-deleted the head branch —
    develop included) guarantees head-branch preservation on every merge path.
-4. **Post-deploy develop force-reset — MANDATORY (Bug #5)**. Squash-merging
-   develop into main leaves identical trees but divergent commit graphs; the next
-   deploy PR then reports `mergeable: CONFLICTING`. Immediately after the deploy
-   merge:
-   - **Safety precondition**: every commit on `origin/develop` must already be
-     content-equal to `origin/main` — if any unmerged in-flight PR targets
-     develop, DEFER the reset and notify the admin.
-   - ```bash
-     MAIN_SHA=$(git rev-parse origin/main)
-     gh api -X PATCH "repos/<owner>/<repo>/git/refs/heads/develop" \
-       --field "sha=$MAIN_SHA" --field "force=true"
-     git checkout develop && git fetch origin develop && git reset --hard origin/develop
-     ```
-   - This is the ONLY sanctioned force on a shared branch (CLAUDE.md HARD RULE 4
-     carve-out), valid only in this immediate post-deploy window.
+4. **develop after the merge**: `docs/runbooks/deploy.md` §5. While that decision is
+   open, neither reset `develop` nor merge `main` into it on your own.
 5. **Local sync**: pull main + develop, `git fetch --prune`. Stash around
-   checkouts if the tree is dirty. Railway auto-deploys on the main merge — the
-   admin watches the Railway dashboard (you have no browser).
-6. **Prod-migrate reminder (report, never run)**: if
+   checkouts if the tree is dirty. The merge deploys nothing: the operator runs
+   the release commands of the runbook (§3). You never run `infra/aws/archi.sh`.
+6. **Migrations (report, never run)**: if
    `git diff <pre-deploy-main> origin/main --name-only -- 'backend/**/migrations/*.py'`
-   is non-empty, your report MUST remind the operator to run `make migrate-prod`
-   AFTER the Railway deploy is live (Railway cannot auto-migrate — runtime user
-   has no DDL, INFRA-DB-1; runbook: `docs/runbooks/deploy.md` §1 + §3), and flag any
-   destructive ops (RemoveField / DeleteModel / RunSQL) you saw in those files.
-   You never touch the prod DB.
-7. **Report**: PR number, main SHA, Railway status, force-reset done/deferred,
-   migrate reminder if applicable.
+   is non-empty, list those files in your report, flag destructive ops
+   (RemoveField / DeleteModel / RunSQL), and point to the runbook's §4.
+7. **Report**: PR number, main SHA, state of develop, migrations if any.
 
 ## Tools
 

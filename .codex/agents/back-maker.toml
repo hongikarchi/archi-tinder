@@ -25,9 +25,9 @@ Run the validation chain in one shot:
 flake8 → migration check → pytest; exits non-zero on the first failure — fix and
 re-run. If you added a migration file, it must be APPLIED locally before any
 browser verification: `back-validate.sh` runs `tools/migrate.sh` when it sees a
-pending file. **Nothing auto-migrates anywhere** — not locally, and not on Railway
-(the prod runtime role has no DDL; production migrations are an operator step via
-`make migrate-prod`, see `docs/runbooks/deploy.md`). An unapplied local migration
+pending file. **Nothing auto-migrates anywhere** — not locally, and not in
+production (its runtime role has no DDL; an operator step, see
+`docs/runbooks/deploy.md`). An unapplied local migration
 surfaces as 500 "column X does not exist" that looks like a code bug. If migrate
 fails, report FAILED with stderr — never report success.
 

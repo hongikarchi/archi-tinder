@@ -11,7 +11,7 @@ Use this skill when a feature branch has committed work ready to ship to `develo
 
 1. **PR base is `develop` only.** The `develop → main` deploy PR is the git-publisher agent's job (`docs/runbooks/deploy.md`).
 2. **Never `git push origin develop` / `git push origin main` directly.** Pushes go from `feature/*` only.
-3. **Never `--force` / `--force-with-lease` on a shared branch.** Single carve-out (post-deploy `develop` force-reset) belongs to the deploy procedure; this skill never does it.
+3. **Never `--force` / `--force-with-lease` on a shared branch.** No exception (`AGENTS.md` HARD RULE 4).
 4. **No `--no-verify` on the push.** Pre-push hooks must run.
 5. **Publish gate (Step 0) is a HARD precondition.** Do not skip.
 
