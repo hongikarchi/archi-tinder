@@ -70,6 +70,11 @@ def _step_llm_clients():
         services._get_gemini_client()  # image path is Gemini-pinned regardless of provider
 
 
+def _step_tag_sets():
+    from apps.recommendation.taste_start import matching
+    matching.warm_tag_sets()  # taste-start matching snapshot + vocabulary tag sets
+
+
 def _step_discovery_pool():
     from apps.recommendation import discovery_pool
     if not discovery_pool._refresh():  # build_pool swallows errors and returns None
@@ -82,6 +87,7 @@ _STEPS = (
     ('corpus_tag_df', _step_corpus_tag_df),
     ('random_pool', _step_random_pool),
     ('llm_clients', _step_llm_clients),
+    ('tag_sets', _step_tag_sets),
     ('discovery_pool', _step_discovery_pool),
 )
 

@@ -29,6 +29,7 @@ import {
   resolveContestTab,
 } from '../utils/contestDeadline.ts'
 import type { ContestTab } from '../utils/contestDeadline.ts'
+import { canStartGesture, isGestureLost } from '../utils/swipeGesture.ts'
 import PageTopControls from '../components/PageTopControls.tsx'
 import PageLogoHeader from '../components/PageLogoHeader.tsx'
 import SocialSegment from '../components/SocialSegment.tsx'
@@ -167,6 +168,9 @@ export default function CompetitionListPage({ onLogout }) {
   }
 
   function onPointerDown(e: ReactPointerEvent<HTMLDivElement>) {
+    if (!canStartGesture(gestureRef.current, e)) return
+    gestureRef.current = null
+    setDragX(null)
     suppressClickRef.current = false
     if (e.pointerType === 'mouse' && e.button !== 0) return
     if (e.clientX < EDGE_IGNORE_PX) return
@@ -255,6 +259,7 @@ export default function CompetitionListPage({ onLogout }) {
           onPointerMove={onPointerMove}
           onPointerUp={e => endGesture(e, false)}
           onPointerCancel={e => endGesture(e, true)}
+          onLostPointerCapture={e => { if (isGestureLost(gestureRef.current, e)) endGesture(e, true) }}
           onClickCapture={onClickCapture}
           onDragStart={e => e.preventDefault()}
         >

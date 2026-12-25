@@ -136,7 +136,7 @@ parameter, comment it there. Design intent and phase semantics: `docs/algorithm.
 | `discovery_promote_threshold` | 10 | int | Discovery likes that unlock the promote-to-taste (analysis) CTA |
 | `discovery_promote_prefetch_enabled` | True | bool | precompute the promote taste-seeded pool in a background thread once the draft reaches the promote threshold |
 | `discovery_promote_prefetch_ttl_seconds` | 600 | int | how long a prefetched pool stays reusable (exact-key match only) |
-| `discovery_promote_prefetch_wait_seconds` | 12 | int | max time promote waits for an in-flight prefetch of the same key before computing itself; wait + cold compute should fit the 30 s client timeout |
+| `discovery_promote_prefetch_wait_seconds` | 5 | int | max age of an in-flight prefetch of the same key that promote still waits for (counted from the prefetch's start) before computing itself; compute is ~0.1-0.2 s next to the DB, and wait + cold compute must fit the 30 s client timeout |
 | `discovery_promote_prefetch_max_concurrent` | 2 | int | prefetch computations running at once per process; further requests are skipped (promote then computes itself) |
 | `discovery_like_hard_cap` | 50 | int | Discovery draft hard stop: block likes beyond 50; client redirects to Taste |
 | `discovery_recent_boards_cap` | 10 | int | DISCOVERY-PERF-1: scope tier/exclude/dislike/centroid to most-recent N boards (tunable). Older boards' liked/disliked/saved buildings may re-appear in Discovery — intended behaviour. |

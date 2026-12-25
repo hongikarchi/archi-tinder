@@ -17,12 +17,14 @@ removal is a separate frontend task).
 import logging
 import re
 import time
+from datetime import timedelta
 
 
 from django.conf import settings
 from django.core.cache import cache
 from django.db import connections as _dj_connections
 from django.db import transaction
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -340,6 +342,44 @@ class DiscoveryFeedbackView(APIView):
 
 # ── DiscoveryPromoteView (v3.2) ───────────────────────────────────────────────
 
+# A promote repeated within this window, before any swipe, is a client retry.
+_PROMOTE_RETRY_SECONDS = 60
+
+
+def _recent_promoted_session(profile, draft, seed_ids):
+    """The untouched session a promote of these seeds just created, else None."""
+    recent = (
+        AnalysisSession.objects
+        .filter(
+            user=profile, project=draft, status='active',
+            phase__in=('exploring', 'analyzing'),
+            created_at__gte=timezone.now() - timedelta(seconds=_PROMOTE_RETRY_SECONDS),
+        )
+        .select_related('project')
+        .order_by('-created_at')
+    )
+    disliked = set(_draft_liked_id_only(list(draft.disliked_ids or []))) if draft else set()
+    for session in recent:
+        if (session.original_seed_ids == seed_ids
+                # the pool was built without the dislikes: one in it is newer than the session
+                and disliked.isdisjoint(set(session.pool_ids or []) - set(seed_ids))
+                # only promote writes round_offset = seeded likes; unchanged = no swipe
+                and (session.original_filters or {}).get('round_offset') == session.current_round
+                and not session.swipes.exists()):
+            return session
+    return None
+
+
+def _existing_session_response(request, session):
+    """The promote response for a retry, rebuilt from the stored session."""
+    from ..services import session_service  # local: session_service imports views
+    response = session_service.get_session_state(request, session)
+    response.status_code = status.HTTP_201_CREATED
+    response.data['filter_relaxed'] = session.current_pool_tier > 1   # as first answered
+    logger.info('Discovery promote-to-taste: retry, reusing session=%s', session.session_id)
+    return response
+
+
 class DiscoveryPromoteView(APIView):
     """
     POST /api/v1/discovery/promote-to-taste/
@@ -379,6 +419,9 @@ class DiscoveryPromoteView(APIView):
       { session_id, project_id, session_status,
         next_image, prefetch_image, prefetch_image_2,
         progress, filter_relaxed }
+
+    Retry: the same promote repeated within 60 s, before any swipe, returns the
+    session already created (same shape and 201) instead of a second one.
 
     Errors:
       400 { detail: 'not_enough_likes' } — fewer than 10 draft likes
@@ -445,6 +488,11 @@ class DiscoveryPromoteView(APIView):
                 {'detail': 'verify_required', 'reason': 'board_limit_reached', 'limit': 3},
                 status=status.HTTP_403_FORBIDDEN,
             )
+
+        # A retry (client timed out, server finished) skips all computation.
+        existing = _recent_promoted_session(profile, draft, seed_ids)
+        if existing is not None:
+            return _existing_session_response(request, existing)
 
         # ── 2. Fetch seed + dislike-window embeddings (ONE round-trip) ─────
         _dis_window = int(RC['taste_v2_dislike_window'])
@@ -568,9 +616,14 @@ class DiscoveryPromoteView(APIView):
             'round_offset': seeded_count,
         }
 
+        existing = None
         with transaction.atomic():
             if draft is not None:
                 project = draft
+                # Serialise promotes of one draft, then look again: a parallel
+                # request may have inserted its session while we computed.
+                Project.objects.select_for_update().get(pk=draft.pk)
+                existing = _recent_promoted_session(profile, draft, seed_ids)
             else:
                 project = Project.objects.create(
                     user=profile,
@@ -579,27 +632,31 @@ class DiscoveryPromoteView(APIView):
                     raw_query=None,
                     liked_ids=seed_liked_ids,
                 )
-            session = AnalysisSession.objects.create(
-                user=profile,
-                project=project,
-                phase=phase,
-                pool_ids=pool_ids,
-                pool_scores=pool_scores,
-                current_round=seeded_count,
-                preference_vector=pref_vector if pref_vector else [],
-                exposed_ids=exposed_ids + served[:1],
-                initial_batch=[],   # no fixed start cards: the selector goes straight to match/check
-                like_vectors=session_like_vectors,
-                convergence_history=[],
-                previous_pref_vector=[],
-                original_filters=original_filters,
-                original_filter_priority=[],
-                original_seed_ids=list(seed_ids),
-                current_pool_tier=current_pool_tier,
-                v_initial=pref_vector if pref_vector else None,
-                original_q_text=None,
-                multimodal_floor=session_floor,
-            )
+            if existing is None:
+                session = AnalysisSession.objects.create(
+                    user=profile,
+                    project=project,
+                    phase=phase,
+                    pool_ids=pool_ids,
+                    pool_scores=pool_scores,
+                    current_round=seeded_count,
+                    preference_vector=pref_vector if pref_vector else [],
+                    exposed_ids=exposed_ids + served[:1],
+                    initial_batch=[],   # no fixed start cards: the selector goes straight to match/check
+                    like_vectors=session_like_vectors,
+                    convergence_history=[],
+                    previous_pref_vector=[],
+                    original_filters=original_filters,
+                    original_filter_priority=[],
+                    original_seed_ids=list(seed_ids),
+                    current_pool_tier=current_pool_tier,
+                    v_initial=pref_vector if pref_vector else None,
+                    original_q_text=None,
+                    multimodal_floor=session_floor,
+                )
+
+        if existing is not None:
+            return _existing_session_response(request, existing)
 
         # ── 7. Evict caches (mirrors session_service.create_session) ──────
         evict_projects_list(profile.id)           # keyed by UserProfile.pk

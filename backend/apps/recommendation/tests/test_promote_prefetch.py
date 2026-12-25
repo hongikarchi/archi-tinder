@@ -1,13 +1,18 @@
 """Promote prefetch: cache hit is identical to a cold compute; any mismatch recomputes."""
 import threading
+import time
+from datetime import timedelta
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pytest
 from django.conf import settings
 from django.core.cache import cache
+from django.utils import timezone
 
 from apps.recommendation.discovery_feed import create_discovery_draft
+from apps.recommendation.models import AnalysisSession, SwipeEvent
 from apps.recommendation.services import promote_prefetch as pp
 
 _EMB = np.array([0.1] * 384, dtype=np.float64)
@@ -95,7 +100,7 @@ def test_prefetch_failure_is_logged_not_raised_and_clears_locks():
 
 def test_join_inflight_uses_result_without_second_compute():
     key = pp.make_key(1, 'd', SEEDS, [])
-    cache.set(pp._INFLIGHT + key, 1, 60)
+    cache.set(pp._INFLIGHT + key, time.time(), 60)
     calls = {'n': 0}
 
     def fake_sleep(_):
@@ -111,7 +116,7 @@ def test_join_inflight_uses_result_without_second_compute():
 
 def test_join_inflight_that_failed_falls_back_to_compute():
     key = pp.make_key(1, 'd', SEEDS, [])
-    cache.set(pp._INFLIGHT + key, 1, 60)
+    cache.set(pp._INFLIGHT + key, time.time(), 60)
     with patch('apps.recommendation.services.promote_prefetch.time.sleep',
                lambda _: cache.delete(pp._INFLIGHT + key)), \
          patch('apps.recommendation.services.promote_prefetch.engine.create_taste_seeded_pool',
@@ -273,3 +278,194 @@ def test_promote_cold_cache_and_warm_cache(auth_client, user_profile):
         )
         assert resp.status_code == 201
         assert pool_fn.call_count == 1                  # cold cache -> computed
+
+
+# -- cold results are cached --------------------------------------------------
+
+def test_cold_miss_is_cached_and_not_recomputed():
+    p_emb, p_pool, p_conn = _pool_patches()
+    with p_emb, p_pool as pool_fn, p_conn:
+        first = pp.get_pool(1, 'd', SEEDS, [0.1], [])
+        assert pp.get_pool(1, 'd', SEEDS, [0.1], []) == first == POOL
+        assert pool_fn.call_count == 1
+
+
+def test_empty_cold_result_is_not_cached():
+    with patch('apps.recommendation.services.promote_prefetch.engine.create_taste_seeded_pool',
+               return_value=([], {})):
+        assert pp.get_pool(1, 'd', SEEDS, [0.1], []) == ([], {})
+    assert cache.get(pp._POOL + pp.make_key(1, 'd', SEEDS, [])) is None
+
+
+def test_cache_write_failure_does_not_break_get_pool():
+    with patch.object(pp.cache, 'set', side_effect=RuntimeError('redis down')), \
+         patch('apps.recommendation.services.promote_prefetch.engine.create_taste_seeded_pool',
+               return_value=POOL):
+        assert pp.get_pool(1, 'd', SEEDS, [0.1], []) == POOL
+
+
+# -- the wait is counted from the marker's start ------------------------------
+
+@pytest.fixture
+def clock(monkeypatch):
+    """Fake `time` for promote_prefetch only; sleeping advances it."""
+    state = SimpleNamespace(now=1_000_000.0, sleeps=[])
+
+    def sleep(seconds):
+        state.sleeps.append(seconds)
+        state.now += seconds
+
+    monkeypatch.setattr(pp, 'time', SimpleNamespace(
+        time=lambda: state.now, perf_counter=lambda: state.now, sleep=sleep))
+    monkeypatch.setitem(settings.RECOMMENDATION, 'discovery_promote_prefetch_wait_seconds', 5)
+    return state
+
+
+def _get_pool_with_marker(marker):
+    cache.set(pp._INFLIGHT + pp.make_key(1, 'd', SEEDS, []), marker, 60)
+    with patch('apps.recommendation.services.promote_prefetch.engine.create_taste_seeded_pool',
+               return_value=POOL) as pool_fn:
+        assert pp.get_pool(1, 'd', SEEDS, [0.1], []) == POOL
+        assert pool_fn.call_count == 1
+
+
+@pytest.mark.parametrize('age', [6, 3600])
+def test_stale_marker_is_not_waited_for(clock, age):
+    _get_pool_with_marker(clock.now - age)
+    assert clock.sleeps == []
+
+
+def test_legacy_marker_is_not_waited_for(clock):
+    _get_pool_with_marker(1)
+    assert clock.sleeps == []
+
+
+@pytest.mark.parametrize('age, allowance', [(3, 2), (0, 5), (-100, 5)])
+def test_young_marker_is_waited_for_its_remaining_allowance(clock, age, allowance):
+    _get_pool_with_marker(clock.now - age)              # negative age: writer's clock ahead
+    assert sum(clock.sleeps) == pytest.approx(allowance)
+    assert len(clock.sleeps) == allowance / pp._POLL_SECONDS
+
+
+def test_join_timeout_then_compute_is_cached(clock):
+    _get_pool_with_marker(clock.now)
+    assert cache.get(pp._POOL + pp.make_key(1, 'd', SEEDS, [])) == POOL
+
+
+def test_markers_carry_a_timestamp_and_short_ttl():
+    _FakeThread.started = []
+    p_emb, p_pool, p_conn = _pool_patches()
+    latest_key = pp.make_key(1, 'd', SEEDS + ['bld_000050'], [])
+    with patch('apps.recommendation.services.promote_prefetch.threading.Thread', _FakeThread), \
+         patch.object(pp.cache, 'set', wraps=cache.set) as cache_set, \
+         p_emb, p_pool, p_conn:
+        before = time.time()
+        pp.start_prefetch(1, 'd', SEEDS, [])                    # first marker
+        pp.start_prefetch(1, 'd', SEEDS + ['bld_000050'], [])   # queued
+        _FakeThread.started[0].run_now()                        # rerun marker
+    markers = {c.args[0]: c.args[1:] for c in cache_set.call_args_list
+               if c.args[0].startswith(pp._INFLIGHT)}
+    assert pp._INFLIGHT + latest_key in markers and len(markers) == 2
+    for value, ttl in markers.values():
+        assert before <= value <= time.time()
+        assert ttl == 30
+
+
+# -- a retried promote reuses the session -------------------------------------
+
+def _draft_with_likes(user_profile, likes=SEEDS):
+    draft = create_discovery_draft(user_profile)
+    draft.liked_ids = [{'id': b, 'intensity': 1.0} for b in likes]
+    draft.save(update_fields=['liked_ids'])
+    return draft
+
+
+@pytest.fixture
+def engine_mocks():
+    ids = SEEDS + ['bld_000050', 'bld_000100', 'bld_000101']
+
+    def card(bid):
+        return {'canonical_bld_id': bid}
+
+    with patch('apps.recommendation.engine.get_pool_embeddings',
+               return_value={b: _EMB for b in ids}), \
+         patch('apps.recommendation.engine.create_taste_seeded_pool',
+               return_value=POOL) as pool_fn, \
+         patch('apps.recommendation.engine.get_buildings_by_ids',
+               side_effect=lambda bids: [card(b) for b in bids]) as cards_fn, \
+         patch('apps.recommendation.engine.get_building_card', side_effect=card):
+        yield SimpleNamespace(pool=pool_fn, cards=cards_fn)
+
+
+def _promote(auth_client, draft):
+    resp = auth_client.post(
+        '/api/v1/discovery/promote-to-taste/',
+        {'draft_id': str(draft.project_id)}, format='json',
+    )
+    assert resp.status_code == 201
+    return resp.json()
+
+
+def _age_sessions(seconds):
+    AnalysisSession.objects.update(created_at=timezone.now() - timedelta(seconds=seconds))
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('clear_cache', [False, True])
+def test_promote_retry_returns_the_same_session(auth_client, user_profile, engine_mocks, clear_cache):
+    draft = _draft_with_likes(user_profile)
+    first = _promote(auth_client, draft)
+    if clear_cache:
+        cache.clear()
+    retry = _promote(auth_client, draft)
+    assert AnalysisSession.objects.count() == 1
+    assert engine_mocks.pool.call_count == 1
+    for field in ('session_id', 'project_id', 'session_status', 'next_image', 'progress',
+                  'filter_relaxed'):
+        assert retry[field] == first[field], field
+    assert set(first) <= set(retry)
+
+
+@pytest.mark.django_db
+def test_promote_second_check_catches_a_session_created_while_computing(
+        auth_client, user_profile, engine_mocks):
+    draft = _draft_with_likes(user_profile)
+    first = _promote(auth_client, draft)
+    _age_sessions(120)                      # invisible to the early check
+
+    def appear(bids):                       # runs after it, before the insert
+        _age_sessions(0)
+        return [{'canonical_bld_id': b} for b in bids]
+
+    engine_mocks.cards.side_effect = appear
+    assert _promote(auth_client, draft)['session_id'] == first['session_id']
+    assert AnalysisSession.objects.count() == 1
+    assert engine_mocks.cards.call_count == 2       # the second request did compute
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('change', ['likes', 'dislike_in_pool', 'swiped', 'swipe_event', 'completed', 'old'])
+def test_promote_creates_a_new_session_when_not_a_retry(
+        auth_client, user_profile, engine_mocks, change):
+    draft = _draft_with_likes(user_profile)
+    first = _promote(auth_client, draft)
+    session = AnalysisSession.objects.get(session_id=first['session_id'])
+    if change == 'likes':
+        draft.liked_ids = draft.liked_ids + [{'id': 'bld_000050', 'intensity': 1.0}]
+        draft.save(update_fields=['liked_ids'])
+    elif change == 'dislike_in_pool':
+        draft.disliked_ids = [next(b for b in session.pool_ids if b not in SEEDS)]
+        draft.save(update_fields=['disliked_ids'])
+    elif change == 'swiped':
+        session.current_round += 1
+        session.save(update_fields=['current_round'])
+    elif change == 'swipe_event':
+        SwipeEvent.objects.create(session=session, canonical_bld_id='bld_000100',
+                                  action='like', idempotency_key='k1')
+    elif change == 'completed':
+        session.status = session.phase = 'completed'
+        session.save(update_fields=['status', 'phase'])
+    else:
+        _age_sessions(61)
+    assert _promote(auth_client, draft)['session_id'] != first['session_id']
+    assert AnalysisSession.objects.count() == 2
