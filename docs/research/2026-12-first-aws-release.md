@@ -64,7 +64,12 @@ has 2 GB, shared with Redis (at most 128 MB) and the system, and 2 GB of swap.
 | develop db9591c | 3 s | 7.8 s, of which tag matches 6.7 s | 843 to 860 MiB | 970 MiB |
 | the same, tag matches refreshed every 15 s instead of 30 min | | | 848 MiB | 1,497 MiB, still rising (9 tests) |
 
-The matches themselves take 3 MiB per worker. The rest is left over from fetching them: the refresh asks for all 106 tags in one
-query. Twenty tags per query, with the freed memory handed back (`malloc_trim`) after the warm-up and after each refresh, gave 749 MiB
-at rest and 1,009 MiB after 12 tests with the same 15 s. That change is not made here; it belongs in `taste_start/matching.py`.
-No worker was killed in any run. How it goes on over days is not known: watch the server's memory after the release.
+**Verdict: db9591c does not fit the server for long.** With a refresh due every 2 s and requests reaching all workers, the container
+went from 1,168 MiB to its limit of 1,700 MiB after 2 to 6 refreshes per worker, and stayed there by swapping. One worker reached 1 GiB
+after 34 refreshes and was still growing. In production a refresh comes at most every 30 minutes per worker, and only with visitors:
+the same point could come after 1 to 3 busy hours. The server has swap, so expect it to become slow before anything stops.
+
+The matches themselves take 3 MiB per worker. The rest is memory left over from fetching them: the refresh asks for all 106 tags in one
+query, in a new thread each time. In a single process, handing freed memory back (`malloc_trim`) brought 360 MiB down to 81.
+A trial with twenty tags per query and `malloc_trim` after each refresh was lower (1,009 MiB after 12 tests at 15 s) but is **not
+shown to level off**. The change belongs in `taste_start/matching.py`; measure it again with the 2 s run before the release.
