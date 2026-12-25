@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # What server.sh meets on AWS, on this PC: an Amazon Linux 2023 machine, Neon as two servers, RDS, R2, S3, Secrets Manager, ECR.
 # Needs a finished small rehearsal in the Docker project archi-setup (its made-up data is copied):
-#   cd backend/aws-move && COMPOSE_PROJECT_NAME=archi-setup ./make-data.sh 0.02 150
+#   cd backend/aws-move && export COMPOSE_PROJECT_NAME=archi-setup DATA_IMAGE=archi-tinder-api:main-amd64 && ./make-data.sh 0.02 150 && ./reset-target.sh
 # Then: server-up.sh, and server-run.sh COMMAND for each command of server.sh. All containers are named archi-setup-*.
 set -euo pipefail
 export MSYS_NO_PATHCONV=1

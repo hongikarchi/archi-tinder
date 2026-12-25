@@ -72,6 +72,7 @@ services:
 
   data:   # Django's migrations and made-up rows, on the source. Started by hand, once
     <<: *api
+    image: ${DATA_IMAGE:-archi-tinder-api:aws-move}   # an older one makes older tables
     profiles: [data]
     command: sh -c "python manage.py migrate --noinput -v0 && python /make_user_data.py"
     volumes: ['./make_user_data.py:/make_user_data.py:ro']
