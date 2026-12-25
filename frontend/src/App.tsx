@@ -16,6 +16,7 @@ import {
   NotificationInboxScreen, AppearanceScreen, EditProfileScreen, SaveBoardModal,
   VerifyGateModal, prefetchLikelyNextPages,
 } from './lazyPages.ts'
+import { preloadPhoto } from './utils/preloadPhoto.ts'
 import * as api from './api/client.ts'
 import { VerifyRequiredError } from './api/projects.ts'
 import { normalizeFilters, classifySwipeError, isActionCard, extractLikedIds, purgeChatCache } from './utils/appHelpers.ts'
@@ -315,20 +316,11 @@ export default function App() {
     }
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
-  function preloadImage(card) {
+  // imagePreloadCache = photos ready to paint: the swipe handler swaps instantly only to those.
+  function preloadImage(card, { lookAhead = true } = {}) {
     const url = card?.image_url
     if (!url || imagePreloadCache.current.has(url)) return Promise.resolve()
-    return new Promise<void>(resolve => {
-      const img = new Image()
-      const done = () => { imagePreloadCache.current.add(url); resolve() }
-      if (card.image_srcset) img.srcset = card.image_srcset  // select the SAME DPR variant the <img> renders
-      img.src = url
-      if (typeof img.decode === 'function') {
-        img.decode().then(done, done)   // resolves paint-ready; reject->still resolve so decode error never blocks swipe
-      } else {
-        img.onload = img.onerror = done
-      }
-    })
+    return preloadPhoto(url, card.image_srcset, { lookAhead }).then(() => { imagePreloadCache.current.add(url) })
   }
 
   // Populate frontend card state from a session state or start response.
@@ -351,7 +343,7 @@ export default function App() {
     } else {
       setIsSessionCompleted(false)
     }
-    if (result.next_image?.image_url) preloadImage(result.next_image)
+    if (result.next_image?.image_url) preloadImage(result.next_image, { lookAhead: false })
     if (result.prefetch_image) {
       setPrefetchCard(result.prefetch_image)
       preloadImage(result.prefetch_image)
@@ -825,7 +817,7 @@ export default function App() {
             // Action cards have no image — skip preload but still surface the card.
             if (!isActionCard(result.next_image)) {
               const _plT0 = Date.now()
-              await preloadImage(result.next_image)
+              await preloadImage(result.next_image, { lookAhead: false })
               _dbg.preloadMs = Date.now() - _plT0
             }
             setCurrentCard(result.next_image)
@@ -923,7 +915,7 @@ export default function App() {
         confidence: result.confidence ?? null,
         can_continue: result.can_continue ?? false,
       })
-      if (result.next_image?.image_url) preloadImage(result.next_image)
+      if (result.next_image?.image_url) preloadImage(result.next_image, { lookAhead: false })
       if (result.prefetch_image?.image_url) preloadImage(result.prefetch_image)
       if (result.prefetch_image_2?.image_url) preloadImage(result.prefetch_image_2)
     } catch (e) {

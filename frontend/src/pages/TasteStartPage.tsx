@@ -12,6 +12,7 @@ import PageLogoHeader from '../components/PageLogoHeader.tsx'
 import PageTopControls from '../components/PageTopControls.tsx'
 import PageBackButton from '../components/PageBackButton.tsx'
 import { stepIndex, buildChips, isTypingTarget, tagKey, keptCards, cardZIndex, buildStartDeck } from '../utils/tasteStart.ts'
+import { preloadPhoto } from '../utils/preloadPhoto.ts'
 import ps from './TasteStartPage.module.css'
 
 const MAX_EXCLUDE = 100
@@ -176,7 +177,11 @@ function CardStack({ round, index, onStep, rankLabel, t, language, onSubmitRepor
     else if (!moved.current && Date.now() - startT.current < 300) {
       // tap: close the gallery, else toggle the detail (ignored while reporting)
       if (ui.gal) patch({ gal: false })
-      else if (!ui.panel) patch({ exp: !ui.exp })
+      else if (!ui.panel) {
+        patch({ exp: !ui.exp })
+        // The details hold the gallery button: ask for its first picture now.
+        preloadPhoto(frontItem?.card.gallery?.[0], frontItem?.card.gallery_srcset?.[0])
+      }
     }
   }
 
