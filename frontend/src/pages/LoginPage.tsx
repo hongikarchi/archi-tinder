@@ -14,7 +14,6 @@ import styles from './LoginPage.module.css'
 import * as api from '../api/client.ts'
 import GoogleLoginButton from '../components/GoogleLoginButton.tsx'
 import KakaoLoginButton from '../components/KakaoLoginButton.tsx'
-import PageLogoHeader from '../components/PageLogoHeader.tsx'
 import PageTopControls from '../components/PageTopControls.tsx'
 import { hasGoogleLogin } from '../utils/loginFlow.ts'
 import { useTranslation } from '../i18n/index.ts'
@@ -80,10 +79,9 @@ export default function LoginPage({ onLogin }) {
   return (
     <div className={styles.page} style={pageStyle}>
       <PageTopControls />
-      <PageLogoHeader style={{ position: 'absolute', top: 0, left: 0 }} />
       <main style={mainStyle}>
         <section className={styles.cardIn} style={cardStyle} aria-label={t('login.google')}>
-          <h1 style={titleStyle}>ArchiTinder</h1>
+          <h1 style={titleStyle}>Arch<span style={{ color: 'var(--accent-1)' }}>ibe</span></h1>
           <p style={taglineStyle}>{t('login.tagline')}</p>
 
           <div style={buttonColStyle}>

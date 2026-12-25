@@ -787,7 +787,7 @@ export default function DiscoveryPage({ showToast, onLogout }) {
             gap: 12, textAlign: 'center',
             color: 'var(--color-text)', padding: '0 20px',
           }}>
-            <p style={{ margin: 0, fontSize: 15, fontWeight: 700 }}>
+            <p style={{ margin: 0, fontSize: 15, fontWeight: 700, wordBreak: 'keep-all' }}>
               {t('discovery.loadError')}
             </p>
             <button

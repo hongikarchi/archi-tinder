@@ -56,7 +56,7 @@ export default function InboxView({
     return (
       <div className={styles.scroll}>
         <EmptyState
-          style={{ padding: '48px 16px' }}
+          style={{ padding: '48px 16px', wordBreak: 'keep-all' }}
           title={t('messaging.emptyTitle')}
           body={t('messaging.emptyBody')}
         />

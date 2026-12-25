@@ -75,6 +75,7 @@ export default function UserProfilePage({ onLogout }) {
   const [user, setUser] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
+  const [retryKey, setRetryKey] = useState(0)
 
   // Boards pagination state — separate from user profile so we can append incrementally
   const [boards, setBoards] = useState([])
@@ -276,7 +277,7 @@ export default function UserProfilePage({ onLogout }) {
   useEffect(() => {
     if (!effectiveUserId) {
       setLoading(false)
-      setError('No user ID found.')
+      setError('notFound')
       return
     }
     let cancelled = false
@@ -329,13 +330,13 @@ export default function UserProfilePage({ onLogout }) {
       })
       .catch(err => {
         if (cancelled) return
-        setError(err.message || 'Failed to load profile.')
+        setError(err?.status === 404 ? 'notFound' : 'load')
       })
       .finally(() => {
         if (!cancelled) setLoading(false)
       })
     return () => { cancelled = true }
-  }, [effectiveUserId, refreshKey])
+  }, [effectiveUserId, refreshKey, retryKey])
 
   const loadMoreBoards = useCallback(async () => {
     if (boardsLoading || !boardsHasMore || !effectiveUserId) return
@@ -512,7 +513,9 @@ export default function UserProfilePage({ onLogout }) {
         color: 'var(--color-text-dim)', fontSize: 'var(--fs-body)',
         paddingBottom: 'var(--tabbar-clearance)',
       }}>
-        {error || t('profileB3.profileNotFound')}
+        {error === 'load'
+          ? <EmptyState title={t('profile.loadError')} actionLabel={t('profile.retry')} onAction={() => setRetryKey(k => k + 1)} />
+          : t('profileB3.profileNotFound')}
       </div>
     )
   }

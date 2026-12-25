@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { ReactNode, SVGProps } from 'react'
 import { useTranslation } from '../../i18n/index.ts'
 import { userHandle } from '../../utils/userIdentity.ts'
+import Avatar from '../../components/Avatar.tsx'
 import BuildingTile from '../boardDetail/BuildingTile.tsx'
 import tileStyles from '../boardDetail/BuildingTile.module.css'
 import r from './boardReport.module.css'
@@ -123,7 +124,7 @@ export function ViewerMeta({ owner, isPublic, buildingCount, onOpenOwner }: View
     <p style={{ margin: '0 0 20px', display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8, color: 'var(--color-text)', fontSize: 'var(--fs-caption)' }}>
       {owner?.user_id && handle && (
         <button type="button" className={r.ownerLink} onClick={onOpenOwner} aria-label={handle}>
-          <img className={r.avatar} src={owner.avatar_url || ''} alt="" />
+          <Avatar src={owner.avatar_url} name={handle} size={22} />
           <span className={r.ownerName}>@{handle}</span>
           <span aria-hidden="true">›</span>
         </button>

@@ -45,7 +45,7 @@ export const locales = {
       promoteError_unauthorized: 'Taste 분석 시작 실패 — 로그인이 만료됐어요. 다시 로그인해주세요',
       backToDiscovery: '돌아가기',
       toastSaveFailedLeave: 'Taste 세션 저장 실패 — 그냥 이동합니다',
-      loadError: 'Discovery를 불러오지 못했습니다. 탭해서 다시 시도하세요.',
+      loadError: '건물 카드를 불러오지 못했어요. 다시 시도해 주세요.',
       retry: '다시 시도',
       emptyTitle: '아직 보여드릴 항목이 없어요',
       startAnalysis: 'Taste 분석 시작',
