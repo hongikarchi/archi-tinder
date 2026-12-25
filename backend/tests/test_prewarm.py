@@ -31,6 +31,7 @@ TARGETS = {
     'axis_vocab': 'apps.recommendation.services.get_axis_vocab',
     'corpus_tag_df': 'apps.recommendation.caches.get_corpus_tag_df',
     'random_pool': 'apps.recommendation.engine._random_pool',
+    'tag_sets': 'apps.recommendation.taste_start.matching.warm_tag_sets',
 }
 
 
@@ -53,6 +54,7 @@ def warm_mocks(settings):
         ('corpus_tag_df', prewarm._step_corpus_tag_df),
         ('random_pool', prewarm._step_random_pool),
         ('llm_clients', prewarm._step_llm_clients),
+        ('tag_sets', prewarm._step_tag_sets),
     ))
     steps.start()
     yield started
@@ -69,6 +71,7 @@ class TestRunPrewarm:
         warm_mocks['axis_vocab'].assert_called_once_with()
         warm_mocks['corpus_tag_df'].assert_called_once_with()
         warm_mocks['random_pool'].assert_called_once()
+        warm_mocks['tag_sets'].assert_called_once_with()
         warm_mocks['client'].assert_called_once_with()          # constructed, never invoked
         warm_mocks['gemini_client'].assert_called_once_with()
         warm_mocks['close'].assert_called_once()

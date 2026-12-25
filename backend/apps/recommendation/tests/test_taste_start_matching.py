@@ -10,6 +10,8 @@ from django.conf import settings
 from apps.recommendation.taste_start import matching
 from apps.recommendation.taste_start.recognizer import make_tag
 
+from .matching_fake import FakeBuildings
+
 YEAR = 2026
 
 
@@ -20,28 +22,32 @@ def _fixed_year():
 
 
 def _exprs(*tags):
-    score, params, bools = matching.score_sql(list(tags))
-    return score, params, bools
+    params, bools = [], []
+    for tag in matching.scored_tags(list(tags)):
+        expr, p = matching._tag_expr(tag, YEAR)
+        bools.append(expr)
+        params.extend(p)
+    return params, bools
 
 
 # -- SQL builder --------------------------------------------------------------
 def test_values_are_parameterised_never_in_sql():
     tag = make_tag('country', 'Japan')
-    score, params, bools = _exprs(tag)
-    sql = ' '.join(bools) + score
+    params, bools = _exprs(tag)
+    sql = ' '.join(bools)
     assert 'Japan' not in sql
     assert params == [tag.match['location_country']]
     assert bools[0].count('%s') == 1
 
 
 def test_use_program_and_typology_exact_any():
-    _, p, b = _exprs(make_tag('use', 'Housing', kind='program'))
+    p, b = _exprs(make_tag('use', 'Housing', kind='program'))
     assert 'program = ANY(%s)' in b[0] and 'ILIKE' not in b[0].upper()
     assert p == [['Housing']]
 
 
 def test_warm_atmosphere_lists_two_columns():
-    _, params, bools = _exprs(make_tag('atmosphere', 'Warm'))
+    params, bools = _exprs(make_tag('atmosphere', 'Warm'))
     assert 'atmosphere = ANY(%s)' in bools[0]
     assert 'color_tone = ANY(%s)' in bools[0]
     assert ' OR ' in bools[0]
@@ -49,14 +55,14 @@ def test_warm_atmosphere_lists_two_columns():
 
 
 def test_industrial_style_two_columns():
-    _, params, bools = _exprs(make_tag('style', 'Industrial'))
+    params, bools = _exprs(make_tag('style', 'Industrial'))
     assert 'style = ANY(%s)' in bools[0] and 'atmosphere = ANY(%s)' in bools[0]
     assert params == [['Industrial'], ['Industrial']]
 
 
 def test_material_uses_overlap_lowercased():
     tag = make_tag('material', 'wood')
-    _, params, bools = _exprs(tag)
+    params, bools = _exprs(tag)
     assert '&& %s::text[]' in bools[0]
     assert 'lower(x)' in bools[0]
     assert params[0] == [v.lower() for v in tag.match['material_visual']]
@@ -64,7 +70,7 @@ def test_material_uses_overlap_lowercased():
 
 
 def test_element_tag_or_word_boundary_regex():
-    _, params, bools = _exprs(make_tag('element', 'Courtyard'))
+    params, bools = _exprs(make_tag('element', 'Courtyard'))
     assert '%s = ANY(architectural_elements)' in bools[0]
     assert 'visual_description ~* %s' in bools[0]
     assert params == ['Courtyard', r'\mcourtyard\M']
@@ -73,7 +79,7 @@ def test_element_tag_or_word_boundary_regex():
 def test_element_regex_escapes_keyword():
     tag = make_tag('element', 'Courtyard')
     tag.match['visual_description_contains'] = ['a.b (c)']
-    _, params, _ = _exprs(tag)
+    params, _ = _exprs(tag)
     assert params[1] == r'\ma\.b\ \(c\)\M'
 
 
@@ -83,7 +89,7 @@ def test_element_regex_escapes_keyword():
     ((None, 1950), ['project_year <= %s'], [1950]),
 ])
 def test_year_ranges_incl_open_ends(rng, frag, params):
-    _, p, b = _exprs(make_tag('year', rng))
+    p, b = _exprs(make_tag('year', rng))
     assert 'project_year IS NOT NULL' in b[0]
     for f in frag:
         assert f in b[0]
@@ -95,9 +101,9 @@ def test_year_ranges_incl_open_ends(rng, frag, params):
 
 
 def test_built_only_and_unbuilt_only():
-    _, p, b = _exprs(make_tag('built', 'built_only'))
+    p, b = _exprs(make_tag('built', 'built_only'))
     assert 'project_year <= %s' in b[0] and 'IS NOT NULL' in b[0] and p == [YEAR]
-    _, p, b = _exprs(make_tag('built', 'unbuilt_only'))
+    p, b = _exprs(make_tag('built', 'unbuilt_only'))
     assert 'project_year > %s' in b[0] and 'IS NOT NULL' in b[0] and p == [YEAR]
 
 
@@ -105,82 +111,229 @@ def test_unbuilt_ok_is_not_scored():
     assert matching.scored_tags([make_tag('built', 'unbuilt_ok')]) == []
 
 
-def test_exclude_penalty_sign_and_weight():
-    score, _, _ = _exprs(make_tag('country', 'Japan'),
-                         make_tag('material', 'brick', polarity='exclude'))
-    w = settings.RECOMMENDATION['taste_tag_weights']
-    assert f'CASE WHEN t0 THEN {float(w["country"])!r}' in score
-    assert f'CASE WHEN t1 THEN {-float(w["material"])!r}' in score
+# -- ranking ------------------------------------------------------------------
+JP = 'Japan'
+IDS = ['b1', 'b2', 'b3', 'b4', 'b5']       # snapshot (tie-break) order
 
 
-def test_exclude_penalty_factor_applies(settings):
-    settings.RECOMMENDATION = dict(settings.RECOMMENDATION, taste_exclude_penalty_factor=2.0)
-    score, _, _ = _exprs(make_tag('material', 'brick', polarity='exclude'))
-    assert f'{-4.0!r}' in score
+@pytest.fixture
+def fake():
+    """Japan = b2 b4 b5, Housing = b4, brick = b4 b1."""
+    db = FakeBuildings(IDS, {JP: ['b5', 'b4', 'b2'], 'Housing': ['b4'], 'brick': ['b4', 'b1']})
+    with mock.patch.object(matching, 'connections', db):
+        yield db
 
 
-# -- top_matches --------------------------------------------------------------
-class _Cur:
-    def __init__(self, rows):
-        self.rows, self.sql, self.params = rows, None, None
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *a):
-        return False
-
-    def execute(self, sql, params):
-        self.sql, self.params = sql, params
-
-    def fetchall(self):
-        return self.rows
+def _jp():
+    return make_tag('country', JP)
 
 
-def _run_with(rows, fn, *args, **kw):
-    cur = _Cur(rows)
-    conn = mock.MagicMock()
-    conn.cursor.return_value = cur
-    with mock.patch.object(matching, 'connections', {'buildings': conn}):
-        return fn(*args, **kw), cur
+def _use():
+    return make_tag('use', 'Housing', kind='program')
 
 
-def test_top_matches_hit_total_and_keys():
-    tags = [make_tag('use', 'Housing', kind='program'), make_tag('country', 'Japan'),
-            make_tag('material', 'brick', polarity='exclude')]
-    rows = [('bld_000001', 6.0, True, True, False),
-            ('bld_000002', 0.0, True, False, True)]
-    out, cur = _run_with(rows, matching.top_matches, tags, exclude_ids=['bld_9'], limit=3)
-    assert [o['canonical_bld_id'] for o in out] == ['bld_000001', 'bld_000002']
+def _brick(polarity='exclude'):
+    return make_tag('material', 'brick', polarity=polarity)
+
+
+def _ids(out):
+    return [o['canonical_bld_id'] for o in out]
+
+
+def _w(axis):
+    return float(settings.RECOMMENDATION['taste_tag_weights'][axis])
+
+
+def test_ranking_ties_penalty_and_keys(fake):
+    out = matching.top_matches([_use(), _jp(), _brick()], limit=10)
+    # b4 = use + country - brick = 4; b2/b5 = country = 3 (tie -> snapshot order).
+    assert _ids(out) == ['b4', 'b2', 'b5']
+    assert out[0]['score'] == _w('use') + _w('country') - _w('material')
     assert out[0]['hit'] == 2 and out[0]['total'] == 2
-    assert out[1]['hit'] == 1 and out[1]['matched_keys'] == [('use', 'Housing')]
-    # exclude tag is never counted in total / matched_keys
-    assert ('material', 'brick') not in out[0]['matched_keys']
-    assert 'is_publishable = true' in cur.sql
-    assert 'NOT (canonical_bld_id = ANY(%s))' in cur.sql
-    assert cur.sql.count('%s') == len(cur.params)
-    assert cur.params[-2:] == [['bld_9'], 3]
+    assert out[0]['matched_keys'] == [('use', 'Housing'), ('country', JP)]
+    assert out[1] == {'canonical_bld_id': 'b2', 'score': _w('country'),
+                      'matched_keys': [('country', JP)], 'hit': 1, 'total': 2}
+    assert type(out[0]['score']) is float
 
 
-def test_order_clause_is_deterministic_tiebreak():
-    tags = [make_tag('country', 'Japan')]
-    _, cur = _run_with([], matching.top_matches, tags)
-    flat = ' '.join(cur.sql.split())
-    assert ('ORDER BY score DESC, n_sources DESC, CASE confidence_tier WHEN \'T1\' THEN 1 '
+def test_exclude_penalty_factor_applies(fake, settings):
+    settings.RECOMMENDATION = dict(settings.RECOMMENDATION, taste_exclude_penalty_factor=2.0)
+    assert matching.score_ids([_brick()], ['b1']) == {'b1': -4.0}
+
+
+def test_exclude_ids_and_limit(fake):
+    assert _ids(matching.top_matches([_jp()], exclude_ids=['b2', 'gone'], limit=1)) == ['b4']
+
+
+def test_queries_are_parameterised_and_gated(fake):
+    matching.top_matches([_use(), _jp(), _brick()])
+    (snap_sql, snap_params), (sql, params) = fake.calls
+    assert snap_params == []
+    assert 'is_publishable = true' in snap_sql and 'is_publishable = true' in sql
+    assert sql.count('%s') == len(params)
+    assert JP not in sql and 'brick' not in sql
+    assert all(isinstance(p, list) for p in params)
+
+
+def test_order_clause_is_deterministic_tiebreak(fake):
+    matching.top_matches([_jp()])
+    flat = ' '.join(fake.calls[0][0].split())
+    assert ('ORDER BY n_sources DESC, CASE confidence_tier WHEN \'T1\' THEN 1 '
             'WHEN \'T2\' THEN 2 ELSE 3 END, canonical_bld_id ASC') in flat
 
 
-def test_no_want_tags_runs_no_query():
-    tags = [make_tag('material', 'brick', polarity='exclude')]
-    out, cur = _run_with([], matching.top_matches, tags)
-    assert out == [] and cur.sql is None
+def test_no_want_tags_runs_no_query(fake):
+    assert matching.top_matches([_brick()]) == [] and fake.calls == []
 
 
-def test_ranked_pool_default_limit_and_shape():
-    tags = [make_tag('country', 'Japan')]
-    out, cur = _run_with([('bld_000001', 3.0, True)], matching.ranked_pool, tags)
-    assert out == [{'canonical_bld_id': 'bld_000001', 'score': 3.0}]
-    assert cur.params[-1] == settings.RECOMMENDATION['bounded_pool_target']
+def test_ranked_pool_default_limit_and_shape(fake):
+    assert matching.ranked_pool([_use()]) == [{'canonical_bld_id': 'b4', 'score': _w('use')}]
+    fake.ids = [f'x{i:04d}' for i in range(settings.RECOMMENDATION['bounded_pool_target'] + 5)]
+    fake.members = {JP: fake.ids}
+    matching.clear_tag_set_cache()
+    assert len(matching.ranked_pool([_jp()])) == settings.RECOMMENDATION['bounded_pool_target']
+
+
+def test_duplicate_tag_counts_twice(fake):
+    assert matching.score_ids([_jp(), _jp()], ['b2']) == {'b2': 2 * _w('country')}
+
+
+# -- publish re-check ---------------------------------------------------------
+def test_unpublished_since_snapshot_is_replaced_by_the_next(fake):
+    assert _ids(matching.top_matches([_jp()], limit=2)) == ['b2', 'b4']
+    fake.unpublished = {'b2'}                   # snapshot still lists it
+    seen = len(fake.calls)
+    assert _ids(matching.top_matches([_jp()], limit=2)) == ['b4', 'b5']
+    assert _ids(matching.ranked_pool([_jp()], limit=2)) == ['b4', 'b5']
+    assert len(fake.calls) == seen              # no tag scan again
+
+
+def test_recheck_continues_past_a_chunk_of_unpublished(fake):
+    fake.ids = [f'x{i:02d}' for i in range(40)]
+    fake.members = {JP: fake.ids}
+    fake.unpublished = set(fake.ids[:15])
+    assert _ids(matching.top_matches([_jp()], limit=3)) == ['x15', 'x16', 'x17']
+    assert [len(c) for c in fake.checks] == [13, 13]
+
+
+def test_recheck_is_one_query_and_can_run_out(fake):
+    fake.unpublished = {'b2', 'b4', 'b5'}
+    assert matching.top_matches([_jp()]) == []
+    assert fake.checks == [['b2', 'b4', 'b5']]
+
+
+# -- cache --------------------------------------------------------------------
+def test_same_tags_issue_no_second_query(fake):
+    first = matching.top_matches([_jp()])
+    seen = len(fake.calls)
+    assert matching.top_matches([_jp()]) == first
+    assert len(fake.calls) == seen
+
+
+def test_new_tag_fetches_only_that_one(fake):
+    matching.top_matches([_jp()])
+    seen = len(fake.calls)
+    matching.top_matches([_jp(), _use()])
+    assert len(fake.calls) == seen + 1
+    sql, params = fake.calls[-1]
+    assert params == [['Housing']] and ' AS t1' not in sql
+
+
+def test_id_published_after_snapshot_is_ignored(fake):
+    fake.members[JP].append('new')
+    assert _ids(matching.top_matches([_jp()], limit=10)) == ['b2', 'b4', 'b5']
+
+
+def test_set_limit_evicts_oldest(fake):
+    with mock.patch.object(matching, '_MAX_TAG_SETS', 2):
+        out = matching.top_matches([_jp(), _use(), _brick('want')], limit=10)
+        assert _ids(out)[0] == 'b4' and len(matching._state['snap'].sets) == 2
+        seen = len(fake.calls)
+        matching.top_matches([_jp()])          # evicted -> fetched again
+        assert len(fake.calls) == seen + 1
+
+
+@pytest.fixture
+def clock():
+    """Manual time + captured refresh bodies (no real thread)."""
+    state = {'now': 1000.0, 'started': []}
+    with mock.patch.object(matching.time, 'monotonic', side_effect=lambda: state['now']), \
+            mock.patch.object(matching, '_start_refresh', side_effect=state['started'].append):
+        yield state
+
+
+def test_expired_snapshot_is_served_and_refreshed_once(fake, clock):
+    assert _ids(matching.top_matches([_jp()])) == ['b2', 'b4', 'b5']
+    fake.members[JP] = ['b3']
+    clock['now'] += matching._SNAPSHOT_TTL
+    seen = len(fake.calls)
+    assert _ids(matching.top_matches([_jp()])) == ['b2', 'b4', 'b5']       # stale
+    assert _ids(matching.top_matches([_jp()])) == ['b2', 'b4', 'b5']
+    assert len(clock['started']) == 1 and len(fake.calls) == seen
+    matching._refresh(clock['started'][0])
+    assert fake.closed
+    assert all(isinstance(p, list) for p in fake.calls[-1][1])            # psycopg needs lists
+    seen = len(fake.calls)
+    assert _ids(matching.top_matches([_jp()])) == ['b3']
+    assert len(fake.calls) == seen and len(clock['started']) == 1
+
+
+def test_failing_refresh_keeps_snapshot_and_backs_off(fake, clock):
+    matching.top_matches([_jp()])
+    clock['now'] += matching._SNAPSHOT_TTL
+    matching.top_matches([_jp()])
+    fake.fail = True
+    matching._refresh(clock['started'][0])
+    fake.fail = False
+    assert _ids(matching.top_matches([_jp()])) == ['b2', 'b4', 'b5']
+    clock['now'] += matching._REFRESH_RETRY - 1
+    matching.top_matches([_jp()])
+    assert len(clock['started']) == 1
+    clock['now'] += 1
+    matching.top_matches([_jp()])
+    assert len(clock['started']) == 2
+
+
+def test_empty_refresh_keeps_snapshot_and_retries_after_a_minute(fake, clock):
+    matching.top_matches([_jp()])
+    clock['now'] += matching._SNAPSHOT_TTL
+    matching.top_matches([_jp()])
+    good, fake.ids = fake.ids, []
+    matching._refresh(clock['started'][0])
+    fake.ids = good
+    assert _ids(matching.top_matches([_jp()])) == ['b2', 'b4', 'b5']
+    assert len(clock['started']) == 1
+    clock['now'] += matching._REFRESH_RETRY
+    matching.top_matches([_jp()])
+    assert len(clock['started']) == 2
+
+
+def test_empty_first_load_is_not_kept(fake):
+    good, fake.ids = fake.ids, []
+    assert matching.top_matches([_jp()]) == []
+    fake.ids = good
+    assert _ids(matching.top_matches([_jp()])) == ['b2', 'b4', 'b5']
+
+
+def test_hung_refresh_is_given_up_on(fake, clock):
+    matching.top_matches([_jp()])
+    clock['now'] += matching._SNAPSHOT_TTL
+    matching.top_matches([_jp()])               # started, never finishes
+    clock['now'] += matching._REFRESH_RETRY + matching._REFRESH_STUCK - 1
+    matching.top_matches([_jp()])
+    assert len(clock['started']) == 1
+    clock['now'] += 1
+    matching.top_matches([_jp()])
+    assert len(clock['started']) == 2
+
+
+def test_warm_tag_sets_covers_the_vocabulary(fake):
+    matching.warm_tag_sets()
+    assert len(fake.calls) == 8               # snapshot + 7 axes
+    seen = len(fake.calls)
+    matching.top_matches([_use(), _brick(), make_tag('element', 'Courtyard'),
+                          make_tag('built', 'built_only')])
+    assert len(fake.calls) == seen
 
 
 # -- views --------------------------------------------------------------------
