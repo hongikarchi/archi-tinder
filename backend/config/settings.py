@@ -499,7 +499,7 @@ RECOMMENDATION = {
     'discovery_promote_threshold': 10,    # Discovery likes that unlock the promote-to-taste (analysis) CTA
     'discovery_promote_prefetch_enabled': True,   # precompute the promote taste-seeded pool in a background thread once the draft reaches the promote threshold
     'discovery_promote_prefetch_ttl_seconds': 600,   # how long a prefetched pool stays reusable (exact-key match only)
-    'discovery_promote_prefetch_wait_seconds': 12,   # max time promote waits for an in-flight prefetch of the same key before computing itself; wait + cold compute should fit the 30 s client timeout
+    'discovery_promote_prefetch_wait_seconds': 5,   # max age of an in-flight prefetch of the same key that promote still waits for (counted from the prefetch's start) before computing itself; compute is ~0.1-0.2 s next to the DB, and wait + cold compute must fit the 30 s client timeout
     'discovery_promote_prefetch_max_concurrent': 2,   # prefetch computations running at once per process; further requests are skipped (promote then computes itself)
     # Search (get_corpus_tag_df / engine.search_by_filters_scored) TF-IDF corpus DF cache TTL (24h)
     'corpus_df_cache_ttl_seconds': 86400,

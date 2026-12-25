@@ -13,11 +13,19 @@ valid sample of what a cold compute would return.
 
 Cache keys (all Django cache, so cross-worker with Redis):
   promote_prefetch:pool:<hash>      result (pool_ids, pool_scores)
-  promote_prefetch:inflight:<hash>  marker while a thread computes that key
+  promote_prefetch:inflight:<hash>  marker while a thread computes that key;
+                                    the value is its wall-clock start
   promote_prefetch:draft:<draft>    one prefetch thread per draft at a time
   promote_prefetch:latest:<draft>   newest requested (key, seeds, excludes); the
                                     draft's thread runs it when its current
                                     compute finishes (older ones are dropped)
+
+A pool computed by the promote request itself is stored under the same pool
+key, so a client retry does not pay again.
+
+Threads are daemons, so a worker restart can leave markers behind. A waiter
+therefore counts discovery_promote_prefetch_wait_seconds from the marker's
+start (not from its own request), and markers expire after _INFLIGHT_TTL.
 
 Concurrent computations are capped per process by a non-blocking semaphore
 (discovery_promote_prefetch_max_concurrent); when full, prefetch is skipped.
@@ -40,7 +48,7 @@ _POOL = 'promote_prefetch:pool:'
 _INFLIGHT = 'promote_prefetch:inflight:'
 _DRAFT = 'promote_prefetch:draft:'
 _LATEST = 'promote_prefetch:latest:'
-_INFLIGHT_TTL = 120
+_INFLIGHT_TTL = 30
 _POLL_SECONDS = 0.25
 
 _SETTING_KEYS = (
@@ -85,6 +93,16 @@ def build_pref_vector(seed_ids, embeddings):
     return pref_vector
 
 
+def _store(key, pool_ids, pool_scores):
+    """Cache a non-empty pool. Never raises."""
+    try:
+        if pool_ids:
+            cache.set(_POOL + key, (list(pool_ids), dict(pool_scores)),
+                      int(_rc().get('discovery_promote_prefetch_ttl_seconds', 600)))
+    except Exception as exc:
+        logger.warning('promote-prefetch: cache write failed key=%s (%s)', key, exc)
+
+
 def _compute_one(key, seed_ids, exclude_ids):
     """Compute one pool and cache it. Never raises."""
     try:
@@ -95,9 +113,7 @@ def _compute_one(key, seed_ids, exclude_ids):
         pool_ids, pool_scores = engine.create_taste_seeded_pool(
             pref_vector, seed_ids, exclude_ids=exclude_ids,
         )
-        if pool_ids:
-            cache.set(_POOL + key, (list(pool_ids), dict(pool_scores)),
-                      int(_rc().get('discovery_promote_prefetch_ttl_seconds', 600)))
+        _store(key, pool_ids, pool_scores)
         logger.info('promote-prefetch: done key=%s pool=%d ms=%.0f',
                     key, len(pool_ids), (time.perf_counter() - t0) * 1000)
     except Exception as exc:
@@ -141,7 +157,7 @@ def _compute_and_store(key, draft_id, seed_ids, exclude_ids, slot=None):
                 owns_draft = True
             key, seed_ids, exclude_ids = latest
             cache.set(draft_key, key, _INFLIGHT_TTL)
-            cache.set(_INFLIGHT + key, 1, _INFLIGHT_TTL)
+            cache.set(_INFLIGHT + key, time.time(), _INFLIGHT_TTL)
     except Exception as exc:
         logger.warning('promote-prefetch: rerun failed (%s)', exc)
     finally:
@@ -176,7 +192,7 @@ def start_prefetch(user_id, draft_id, seed_ids, exclude_ids):
             logger.info('promote-prefetch: skip (at capacity) key=%s', key)
             return False
         try:
-            cache.set(_INFLIGHT + key, 1, _INFLIGHT_TTL)
+            cache.set(_INFLIGHT + key, time.time(), _INFLIGHT_TTL)
             threading.Thread(
                 target=_compute_and_store,
                 args=(key, draft_id, list(seed_ids), list(exclude_ids), slot),
@@ -194,6 +210,16 @@ def start_prefetch(user_id, draft_id, seed_ids, exclude_ids):
         return False
 
 
+def _remaining_wait(started):
+    """Seconds still worth waiting for a compute that started at `started`."""
+    wait = float(_rc().get('discovery_promote_prefetch_wait_seconds', 5))
+    try:
+        # Capped at `wait` in case the writer's clock is ahead of ours.
+        return min(wait, float(started) + wait - time.time())
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def get_pool(user_id, draft_id, seed_ids, pref_vector, exclude_ids):
     """Return (pool_ids, pool_scores) for promote; hit, in-flight join or cold compute.
 
@@ -205,10 +231,12 @@ def get_pool(user_id, draft_id, seed_ids, pref_vector, exclude_ids):
     try:
         cached = cache.get(_POOL + key)
         joined = False
-        if cached is None and cache.get(_INFLIGHT + key) is not None:
-            deadline = t0 + float(_rc().get('discovery_promote_prefetch_wait_seconds', 12))
-            while time.perf_counter() < deadline:
-                time.sleep(_POLL_SECONDS)
+        started = cache.get(_INFLIGHT + key) if cached is None else None
+        remaining = _remaining_wait(started) if started is not None else 0.0
+        if remaining > 0:
+            deadline = t0 + remaining
+            while (left := deadline - time.perf_counter()) > 0:
+                time.sleep(min(_POLL_SECONDS, left))
                 cached = cache.get(_POOL + key)
                 if cached is not None or cache.get(_INFLIGHT + key) is None:
                     break
@@ -222,4 +250,8 @@ def get_pool(user_id, draft_id, seed_ids, pref_vector, exclude_ids):
                     'join-hit' if joined else 'hit', key, (time.perf_counter() - t0) * 1000)
         return list(pool_ids), dict(pool_scores)
     logger.info('promote-prefetch: %s key=%s', 'join-miss' if joined else 'miss', key)
-    return engine.create_taste_seeded_pool(pref_vector, seed_ids, exclude_ids=exclude_ids)
+    pool_ids, pool_scores = engine.create_taste_seeded_pool(
+        pref_vector, seed_ids, exclude_ids=exclude_ids,
+    )
+    _store(key, pool_ids, pool_scores)
+    return pool_ids, pool_scores
