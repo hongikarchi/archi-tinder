@@ -17,6 +17,8 @@ import {
   isIdFormatValid,
   isRoleReady,
   isGuestProfileReady,
+  idLoginErrorKey,
+  shouldPromptGoogleLink,
 } from './loginFlow.ts'
 
 // ---------------------------------------------------------------------------
@@ -175,6 +177,52 @@ describe('isGuestProfileReady', () => {
 
   test('rejects missing profile object', () => {
     assert.equal(isGuestProfileReady(), false)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// ID + password login fallback
+// ---------------------------------------------------------------------------
+describe('idLoginErrorKey', () => {
+  const http = status => Object.assign(new Error('x'), { status })
+
+  test('only HTTP 400 reads as wrong ID or password', () => {
+    assert.equal(idLoginErrorKey(http(400)), 'login.error.wrongIdPassword')
+  })
+
+  test('429 is the throttle', () => {
+    assert.equal(idLoginErrorKey(http(429)), 'login.error.tooManyTries')
+  })
+
+  test('fetch failure and timeout are network errors', () => {
+    assert.equal(idLoginErrorKey(new TypeError('Failed to fetch')), 'login.error.network')
+    assert.equal(idLoginErrorKey(Object.assign(new Error('aborted'), { name: 'AbortError' })), 'login.error.network')
+  })
+
+  test('anything else is a generic failure', () => {
+    assert.equal(idLoginErrorKey(http(500)), 'login.error.idFailed')
+    assert.equal(idLoginErrorKey(undefined), 'login.error.idFailed')
+  })
+})
+
+describe('shouldPromptGoogleLink', () => {
+  test('prompts when no provider is linked', () => {
+    assert.equal(shouldPromptGoogleLink({ providers: [] }), true)
+    assert.equal(shouldPromptGoogleLink({ providers: [], onboarding_required: false }), true)
+  })
+
+  test('does not prompt when a provider is linked', () => {
+    assert.equal(shouldPromptGoogleLink({ providers: ['google'] }), false)
+    assert.equal(shouldPromptGoogleLink({ providers: ['kakao'] }), false)
+  })
+
+  test('does not interrupt onboarding', () => {
+    assert.equal(shouldPromptGoogleLink({ providers: [], onboarding_required: true }), false)
+  })
+
+  test('does not prompt on an unknown user shape', () => {
+    assert.equal(shouldPromptGoogleLink({}), false)
+    assert.equal(shouldPromptGoogleLink(null), false)
   })
 })
 

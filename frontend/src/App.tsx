@@ -1397,7 +1397,9 @@ export default function App() {
             setGlobalToast({
               message: verifyGateReason === 'messaging'
                 ? t('messaging.verifiedToast')
-                : t('auth.toastVerifiedCanCreate'),
+                : verifyGateReason === 'old-id'
+                  ? t('auth.toastGoogleLinked')
+                  : t('auth.toastVerifiedCanCreate'),
               type: 'success',
             })
           }}
