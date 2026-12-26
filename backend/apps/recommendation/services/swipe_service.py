@@ -109,8 +109,9 @@ def _recent_actions(session, window):
 
 _V2_FORCED_REFRESH_ATTEMPTS = 3
 
-# Every AnalysisSession attribute the normal-swipe path may assign (directly in
-# handle_swipe_normal, or via session_pool.ensure_v2 / refresh_if_low). The save
+# Every AnalysisSession attribute the normal-swipe path may assign (in
+# handle_swipe_normal and its step functions, or via session_pool.ensure_v2 /
+# refresh_if_low). The save
 # writes only the members whose value actually changed (snapshot compare), so a
 # swipe that did not refresh the pool no longer rewrites pool_ids/pool_scores.
 # test_swipe_save_fields.py asserts by source scan that no assigned attribute is
@@ -263,6 +264,346 @@ def handle_swipe_extend(request, profile, session, session_id, client_buffer_ids
     })
 
 
+def _building_missing(session, canonical_bld_id):
+    """True when the swiped id has to be rejected as 'building not found'."""
+    # Validate building exists and is publishable before acquiring the row lock.
+    # '__action_card__' is a synthetic sentinel — never hits the buildings DB.
+    # Pool members (server-produced, publishable-gated; client seeds excluded) skip
+    # the per-swipe buildings SELECT 1 — see _building_id_is_trusted.
+    if (
+        canonical_bld_id and canonical_bld_id != _ACTION_CARD_ID
+        and not _building_id_is_trusted(session, canonical_bld_id)
+    ):
+        with connections['buildings'].cursor() as cur:
+            cur.execute(
+                'SELECT 1 FROM canonical_v2_buildings'
+                ' WHERE canonical_bld_id = %s AND is_publishable = true',
+                [canonical_bld_id],
+            )
+            if not cur.fetchone():
+                return True
+    return False
+
+
+def _record_swipe_event(session, canonical_bld_id, action, idempotency_key):
+    """Step 2. Returns the 'duplicate' Response when the key is already recorded, else None."""
+    # 2. Record swipe — nested savepoint to handle concurrent duplicate races.
+    # Two concurrent requests with the same idempotency_key can both pass the
+    # pre-check at line ~424 before either has committed. The savepoint ensures
+    # the outer atomic block stays healthy when the constraint fires on the second.
+    try:
+        with transaction.atomic():  # savepoint
+            SwipeEvent.objects.create(
+                session=session, canonical_bld_id=canonical_bld_id,
+                action=action, idempotency_key=idempotency_key,
+            )
+    except IntegrityError:
+        # Concurrent duplicate raced past the pre-check. Bail out — the other
+        # request already committed the row. Re-read session for latest state.
+        logger.info('Concurrent duplicate swipe caught at create: %s', idempotency_key)
+        session.refresh_from_db()
+        return Response({
+            'accepted': True,
+            'session_status': session.status,
+            'progress': _progress(session),
+            'next_image': None,
+            'prefetch_image': None,
+            'prefetch_image_2': None,
+            'is_analysis_completed': session.status == 'completed',
+            'can_continue': False,
+            'confidence': None,
+            'detail': 'duplicate',
+        })
+    return None
+
+
+def _apply_to_taste_lists(request, profile, session, project,
+                          canonical_bld_id, action, embedding):
+    """Step 3 (real cards only)."""
+    if action == 'like':
+        existing_ids = _liked_id_only(project.liked_ids)
+        if canonical_bld_id not in existing_ids:
+            try:
+                raw_intensity = request.data.get('intensity', 1.0)
+                intensity = float(raw_intensity) if raw_intensity is not None else 1.0
+            except (TypeError, ValueError):
+                intensity = 1.0
+            intensity = max(0.0, min(2.0, intensity))
+            project.liked_ids = project.liked_ids + [
+                {'id': canonical_bld_id, 'intensity': intensity}
+            ]
+        if embedding:
+            # New shape: store only {id, round} — no 384-float payload in the
+            # session row.  Populate the embedding cache immediately while we
+            # still have `embedding` in hand so same-process hydration always hits.
+            cache_embedding(canonical_bld_id, embedding)
+            session.like_vectors = session.like_vectors + [
+                {'id': canonical_bld_id, 'round': session.current_round}
+            ]
+    else:
+        if canonical_bld_id not in project.disliked_ids:
+            project.disliked_ids = project.disliked_ids + [canonical_bld_id]
+    project.save(update_fields=['liked_ids', 'disliked_ids', 'updated_at'])
+    # /projects/ list (counts changed) + project detail: one batched
+    # delete_many, deferred to after COMMIT so the cache round trips happen
+    # outside the session/project row locks.
+    evict_swipe_caches_after_commit(profile.id, project.project_id)
+
+
+def _hydrate_session_likes(session):
+    """Hydrated like_vectors of the session (also for action-card swipes)."""
+    # Hydrate like_vectors once here; reused by all convergence + MMR calls below.
+    # Hydration is cheap when embeddings are already in Django cache (like-time set).
+    _hydrated_lv = hydrate_like_vectors(session) if session.like_vectors else []
+    if session.like_vectors and len(_hydrated_lv) < len(session.like_vectors):
+        logger.warning(
+            'Session %s: %d like_vectors stored but %d hydrated — dropped likes with missing embeddings',
+            session.session_id, len(session.like_vectors), len(_hydrated_lv),
+        )
+    return _hydrated_lv
+
+
+def _track_convergence(session, _hydrated_lv):
+    """Step 5 (real cards only): append Delta-V and move previous_pref_vector."""
+    # 5. Convergence -- use K-Means global centroid during analyzing, pref_vector during exploring.
+    # Note: Delta-V is appended on EVERY analyzing swipe (not gated by action == 'like'),
+    # so `convergence_window` counts rounds, not likes. On a dislike the centroid still
+    # shifts slightly due to recency-weight drift, so Delta-V is smaller but non-zero.
+    # Known bias: dislike Delta-V < like Delta-V may pull the moving average down on
+    # dislike-heavy sequences. Acceptable per research/spec/requirements.md Section 11
+    # Tier A Topic 10 Option A; revisit with data if problematic.
+    # Action-card swipe: skip convergence tracking (no taste data recorded).
+    if session.phase == 'analyzing' and _hydrated_lv:
+        _, global_centroid = engine.compute_taste_centroids(
+            _hydrated_lv, session.current_round,
+            multimodal_floor=session.multimodal_floor,
+        )
+        centroid_list = global_centroid.tolist()
+        if session.previous_pref_vector:
+            delta_v = engine.compute_convergence(centroid_list, session.previous_pref_vector)
+            if delta_v is not None:
+                session.convergence_history = session.convergence_history + [delta_v]
+        session.previous_pref_vector = centroid_list
+    elif session.phase == 'exploring':
+        if session.preference_vector and session.previous_pref_vector:
+            delta_v = engine.compute_convergence(
+                session.preference_vector, session.previous_pref_vector
+            )
+            if delta_v is not None:
+                session.convergence_history = session.convergence_history + [delta_v]
+        session.previous_pref_vector = list(session.preference_vector) if session.preference_vector else []
+
+
+def _enter_analyzing_if_ready(session, _hydrated_lv):
+    """Step 6, exploring -> analyzing (real cards only)."""
+    like_count = len(_hydrated_lv) if _hydrated_lv is not None else len(session.like_vectors)
+
+    if session.phase == 'exploring' and swipe_rules.should_enter_analyzing(like_count):
+        session.phase = 'analyzing'
+        # Reset convergence state: the analyzing phase tracks Delta-V between K-Means
+        # centroids, but `previous_pref_vector` currently holds the exploring-phase
+        # preference_vector (a different physical quantity). Clearing both prevents
+        # the first analyzing Delta-V from being a cross-metric centroid-vs-pref_vector
+        # distance. Matches the reset pattern in the "Reset and keep going" action-card
+        # path above. See research/spec/requirements.md Section 11 Tier A Topic 10.
+        session.convergence_history = []
+        session.previous_pref_vector = []
+        logger.info('Session %s: exploring -> analyzing (likes=%d)', session.session_id, like_count)
+
+
+def _converge_if_ready(session, _is_action_card):
+    """Step 6, analyzing -> converged.
+
+    Returns the recent-actions window: it is read on every swipe and reused by
+    card selection and telemetry.
+    """
+    _convergence_window = RC.get('convergence_window', 3)
+    _recent_action_window = max(_convergence_window, session_pool.recent_actions_window())
+    _recent_actions_window = _recent_actions(session, _recent_action_window)
+    _recent_convergence_actions = _recent_actions_window[-_convergence_window:]
+    if not _is_action_card and session.phase == 'analyzing' and (
+        swipe_rules.convergence_floor_met(session_pool.swipes_in_session(session))
+    ) and engine.check_convergence(
+        session.convergence_history,
+        RC.get('convergence_threshold', 0.13),
+        _convergence_window,
+        _recent_convergence_actions,
+        RC.get('convergence_min_recent_likes', 0),
+    ):
+        session.phase = 'converged'
+        logger.info('Session %s: analyzing -> converged', session.session_id)
+    return _recent_actions_window
+
+
+def _refresh_pool(session, _hydrated_lv):
+    """Step 6b. Returns True when the pool was refreshed."""
+    # 6b. Pool exhaustion guard (§5.6 + §6 implementation requirement A4):
+    # If remaining pool < 5 buildings, escalate to next filter relaxation tier
+    # to extend the pool with new candidates before card selection.
+    # refresh_pool_if_low mutates session.pool_ids/pool_scores/current_pool_tier
+    # in-place when escalation fires.
+    _pool_refreshed_v2 = False
+    if session.phase not in ('converged', 'completed'):
+        _pool_refreshed_v2 = session_pool.refresh_if_low(session, _hydrated_lv)
+    return _pool_refreshed_v2
+
+
+def _converge_if_pool_exhausted(session):
+    """Step 7."""
+    # 7. Check pool exhaustion (hard-empty fallback after refresh attempt)
+    remaining = [pid for pid in session.pool_ids if pid not in set(session.exposed_ids)]
+    if not remaining and session.phase not in ('converged', 'completed'):
+        session.phase = 'converged'
+        logger.info('Session %s: pool exhausted -> converged', session.session_id)
+
+
+def _select_for_swipe(session, _hydrated_lv, project, _recent_actions_window,
+                      action, _is_action_card):
+    """Step 8, the selector half.
+
+    Returns (v2_bid, card_kind, selector_ctx, pool_embeddings, embedding_stats,
+    pool_refreshed).
+    """
+    _selector_ctx = None
+    _card_kind = '-'
+    _v2_bid = None
+    # Does this swipe pick a real card? (mirrors the branch chain in _choose_next_bid)
+    if _is_action_card:
+        _v2_wants_card = action != 'like'
+    elif session.phase == 'converged':
+        _v2_wants_card = bool(session.action_card_shown)
+    else:
+        _v2_wants_card = session.phase in ('exploring', 'analyzing')
+    if _v2_wants_card:
+        (_v2_bid, _card_kind, _selector_ctx, pool_embeddings,
+         _embedding_stats, _v2_refreshed) = _v2_select_card(
+            session, _hydrated_lv, project, _recent_actions_window)
+    else:
+        pool_embeddings = engine.get_pool_embeddings(session.pool_ids)
+        # Capture IMP-7 cache stats right after the primary get_pool_embeddings call.
+        _embedding_stats = engine.get_last_embedding_call_stats() or {}
+        _v2_refreshed = False
+    return (_v2_bid, _card_kind, _selector_ctx, pool_embeddings,
+            _embedding_stats, _v2_refreshed)
+
+
+def _choose_next_bid(session, action, _is_action_card, _v2_bid):
+    """Step 8, the branch chain. Returns (next_bid, action_card_accepted)."""
+    # ID selection only — DB fetch deferred to post-transaction batch call.
+    #
+    # TASTE-FLOW: When converged, do NOT force-end the session.
+    # Emit the action-card sentinel so the frontend offers "결과 보러 가기"
+    # without auto-navigating.  The sentinel is never added to exposed_ids or
+    # fetched from the buildings DB.
+    #
+    # Action-card 'dislike' (LEFT = keep exploring): select the next real card
+    # from the pool, as if convergence hadn't happened.  If pool is empty,
+    # the view sets is_analysis_completed.
+    #
+    # Action-card 'like' (RIGHT = go to report): the view returns
+    # is_analysis_completed=True so the frontend navigates to the report.
+    # We fall through to next_bid=None here; the view special-cases this.
+    if _is_action_card and action == 'like':
+        # User chose the report: signal completion to the view.
+        next_bid = None
+        _action_card_accepted = True
+    elif _is_action_card and action == 'dislike':
+        # LEFT swipe on the action card = keep exploring: pick the next real card.
+        # action_card_shown is already True, so the prompt is never re-offered.
+        next_bid = _v2_bid
+        _action_card_accepted = False
+    elif session.phase == 'converged':
+        # TASTE-FLOW emit-once: show the action card only the FIRST time
+        # convergence is reached.  Afterwards serve real cards (converged-continue).
+        if not session.action_card_shown:
+            next_bid = _ACTION_CARD_ID
+            session.action_card_shown = True
+            _action_card_accepted = False
+        else:
+            _action_card_accepted = False
+            next_bid = _v2_bid
+    elif session.phase in ('exploring', 'analyzing'):
+        _action_card_accepted = False
+        next_bid = _v2_bid
+        if not next_bid:
+            # Nothing selectable even after a forced top-up: the DB is truly spent.
+            session.phase = 'converged'
+            logger.info('Session %s: taste_v2 pool exhausted -> converged', session.session_id)
+    else:
+        _action_card_accepted = False
+        next_bid = None
+
+    # Add real cards to exposed_ids; the action-card sentinel is NEVER added.
+    if next_bid and next_bid != _ACTION_CARD_ID and next_bid not in session.exposed_ids:
+        session.exposed_ids = session.exposed_ids + [next_bid]
+
+    return next_bid, _action_card_accepted
+
+
+def _save_swipe_session(session, _session_snapshot, _pool_refreshed_v2, _v2_upgraded):
+    # Save session BEFORE prefetch so concurrent requests see updated exposed_ids.
+    # Only fields that changed under the lock are written (value compare against
+    # the snapshot); pool_* / original_filters / initial_batch are additionally
+    # forced when the pool was refreshed or the v2 upgrade ran, so the old
+    # "persist refresh_if_low / ensure_v2 mutations" guarantee is kept even if
+    # the compare were ever fooled.
+    _force = set()
+    if _pool_refreshed_v2:
+        _force.update(('pool_ids', 'pool_scores', 'current_pool_tier', 'original_filters'))
+    if _v2_upgraded:
+        _force.update(('pool_scores', 'original_filters', 'initial_batch'))
+    _save_fields = _changed_session_fields(session, _session_snapshot, _force)
+    if _save_fields:
+        session.save(update_fields=_save_fields)
+
+
+def _build_swipe_result(
+    session, project, next_bid, _hydrated_lv, pool_embeddings, _recent_actions_window,
+    _selector_ctx, _card_kind, _embedding_stats, _pool_escalation_fired,
+    _timing_marks, _t_start, _action_card_accepted,
+):
+    # Save copies for prefetch calculation outside transaction.
+    # saved_like_vectors is already hydrated (via _hydrated_lv computed above)
+    # so compute_sync_prefetch can pass it directly to engine functions.
+    saved_pool_ids = list(session.pool_ids)
+    saved_exposed_ids = list(session.exposed_ids)
+    saved_like_vectors = list(_hydrated_lv)
+    saved_initial_batch = list(session.initial_batch) if session.initial_batch else []
+    saved_current_round = session.current_round
+    saved_phase = session.phase
+    saved_multimodal_floor = session.multimodal_floor
+    # Cache pool_embeddings -- same pool_ids, no need to re-fetch outside transaction
+    saved_pool_embeddings = pool_embeddings
+    saved_recent_actions = list(_recent_actions_window)
+    # taste_v2 only: plain-data selector snapshot for the prefetch lookahead
+    saved_selector_ctx = _selector_ctx
+
+    # Return the data needed by the view for the post-transaction prefetch + response
+    return {
+        'session': session,
+        'project': project,
+        'next_bid': next_bid,
+        'saved_pool_ids': saved_pool_ids,
+        'saved_exposed_ids': saved_exposed_ids,
+        'saved_like_vectors': saved_like_vectors,
+        'saved_initial_batch': saved_initial_batch,
+        'saved_current_round': saved_current_round,
+        'saved_phase': saved_phase,
+        'saved_multimodal_floor': saved_multimodal_floor,
+        'saved_pool_embeddings': saved_pool_embeddings,
+        'saved_recent_actions': saved_recent_actions,
+        'saved_selector_ctx': saved_selector_ctx,
+        '_card_kind': _card_kind,
+        'pool_embeddings': pool_embeddings,
+        '_embedding_stats': _embedding_stats,
+        '_pool_escalation_fired': _pool_escalation_fired,
+        '_timing_marks': _timing_marks,
+        '_t_start': _t_start,
+        # True when user RIGHT-swiped the action card (chose the report)
+        '_action_card_accepted': _action_card_accepted,
+    }
+
+
 def handle_swipe_normal(
     request, profile, session, session_id,
     canonical_bld_id, action, idempotency_key, client_buffer_ids,
@@ -288,23 +629,9 @@ def handle_swipe_normal(
     def _mark(step):
         _timing_marks[step] = round((_time.perf_counter() - _t_start) * 1000, 2)
 
-    # Validate building exists and is publishable before acquiring the row lock.
-    # '__action_card__' is a synthetic sentinel — never hits the buildings DB.
-    # Pool members (server-produced, publishable-gated; client seeds excluded) skip
-    # the per-swipe buildings SELECT 1 — see _building_id_is_trusted.
     _is_action_card = canonical_bld_id == _ACTION_CARD_ID
-    if (
-        canonical_bld_id and not _is_action_card
-        and not _building_id_is_trusted(session, canonical_bld_id)
-    ):
-        with connections['buildings'].cursor() as cur:
-            cur.execute(
-                'SELECT 1 FROM canonical_v2_buildings'
-                ' WHERE canonical_bld_id = %s AND is_publishable = true',
-                [canonical_bld_id],
-            )
-            if not cur.fetchone():
-                return Response({'detail': 'building not found'}, status=status.HTTP_404_NOT_FOUND)
+    if _building_missing(session, canonical_bld_id):
+        return Response({'detail': 'building not found'}, status=status.HTTP_404_NOT_FOUND)
 
     with (contextlib.nullcontext() if session_locked else transaction.atomic()):
         # Lock session row to prevent concurrent swipe corruption
@@ -333,110 +660,28 @@ def handle_swipe_normal(
                 session.preference_vector, embedding, action
             )
 
-        # 2. Record swipe — nested savepoint to handle concurrent duplicate races.
-        # Two concurrent requests with the same idempotency_key can both pass the
-        # pre-check at line ~424 before either has committed. The savepoint ensures
-        # the outer atomic block stays healthy when the constraint fires on the second.
+        # 2. Record swipe.
         # Action-card swipes are not real buildings — do NOT create a SwipeEvent row
         # (avoids FK/unique constraint failures and keeps taste data clean).
         if not _is_action_card:
-            try:
-                with transaction.atomic():  # savepoint
-                    SwipeEvent.objects.create(
-                        session=session, canonical_bld_id=canonical_bld_id,
-                        action=action, idempotency_key=idempotency_key,
-                    )
-            except IntegrityError:
-                # Concurrent duplicate raced past the pre-check. Bail out — the other
-                # request already committed the row. Re-read session for latest state.
-                logger.info('Concurrent duplicate swipe caught at create: %s', idempotency_key)
-                session.refresh_from_db()
-                return Response({
-                    'accepted': True,
-                    'session_status': session.status,
-                    'progress': _progress(session),
-                    'next_image': None,
-                    'prefetch_image': None,
-                    'prefetch_image_2': None,
-                    'is_analysis_completed': session.status == 'completed',
-                    'can_continue': False,
-                    'confidence': None,
-                    'detail': 'duplicate',
-                })
+            duplicate = _record_swipe_event(session, canonical_bld_id, action, idempotency_key)
+            if duplicate is not None:
+                return duplicate
 
         # 3. Update project liked/disliked lists and in-session like vectors.
         # Action-card swipe must never pollute liked_ids / disliked_ids / like_vectors.
         if not _is_action_card:
-            if action == 'like':
-                existing_ids = _liked_id_only(project.liked_ids)
-                if canonical_bld_id not in existing_ids:
-                    try:
-                        raw_intensity = request.data.get('intensity', 1.0)
-                        intensity = float(raw_intensity) if raw_intensity is not None else 1.0
-                    except (TypeError, ValueError):
-                        intensity = 1.0
-                    intensity = max(0.0, min(2.0, intensity))
-                    project.liked_ids = project.liked_ids + [
-                        {'id': canonical_bld_id, 'intensity': intensity}
-                    ]
-                if embedding:
-                    # New shape: store only {id, round} — no 384-float payload in the
-                    # session row.  Populate the embedding cache immediately while we
-                    # still have `embedding` in hand so same-process hydration always hits.
-                    cache_embedding(canonical_bld_id, embedding)
-                    session.like_vectors = session.like_vectors + [
-                        {'id': canonical_bld_id, 'round': session.current_round}
-                    ]
-            else:
-                if canonical_bld_id not in project.disliked_ids:
-                    project.disliked_ids = project.disliked_ids + [canonical_bld_id]
-            project.save(update_fields=['liked_ids', 'disliked_ids', 'updated_at'])
-            # Taste + discovery feed + /projects/ list (counts changed) + project
-            # detail: one batched delete_many, deferred to after COMMIT so the
-            # cache round trips happen outside the session/project row locks.
-            evict_swipe_caches_after_commit(profile.id, project.project_id)
+            _apply_to_taste_lists(
+                request, profile, session, project, canonical_bld_id, action, embedding)
 
         # 4. Increment round (action-card swipe does NOT count as a real round)
         if not _is_action_card:
             session.current_round += 1
 
-        # 5. Convergence -- use K-Means global centroid during analyzing, pref_vector during exploring.
-        # Note: Delta-V is appended on EVERY analyzing swipe (not gated by action == 'like'),
-        # so `convergence_window` counts rounds, not likes. On a dislike the centroid still
-        # shifts slightly due to recency-weight drift, so Delta-V is smaller but non-zero.
-        # Known bias: dislike Delta-V < like Delta-V may pull the moving average down on
-        # dislike-heavy sequences. Acceptable per research/spec/requirements.md Section 11
-        # Tier A Topic 10 Option A; revisit with data if problematic.
-        # Action-card swipe: skip convergence tracking (no taste data recorded).
-        #
-        # Hydrate like_vectors once here; reused by all convergence + MMR calls below.
-        # Hydration is cheap when embeddings are already in Django cache (like-time set).
-        _hydrated_lv = hydrate_like_vectors(session) if session.like_vectors else []
-        if session.like_vectors and len(_hydrated_lv) < len(session.like_vectors):
-            logger.warning(
-                'Session %s: %d like_vectors stored but %d hydrated — dropped likes with missing embeddings',
-                session.session_id, len(session.like_vectors), len(_hydrated_lv),
-            )
+        # 5. Convergence.
+        _hydrated_lv = _hydrate_session_likes(session)
         if not _is_action_card:
-            if session.phase == 'analyzing' and _hydrated_lv:
-                _, global_centroid = engine.compute_taste_centroids(
-                    _hydrated_lv, session.current_round,
-                    multimodal_floor=session.multimodal_floor,
-                )
-                centroid_list = global_centroid.tolist()
-                if session.previous_pref_vector:
-                    delta_v = engine.compute_convergence(centroid_list, session.previous_pref_vector)
-                    if delta_v is not None:
-                        session.convergence_history = session.convergence_history + [delta_v]
-                session.previous_pref_vector = centroid_list
-            elif session.phase == 'exploring':
-                if session.preference_vector and session.previous_pref_vector:
-                    delta_v = engine.compute_convergence(
-                        session.preference_vector, session.previous_pref_vector
-                    )
-                    if delta_v is not None:
-                        session.convergence_history = session.convergence_history + [delta_v]
-                session.previous_pref_vector = list(session.preference_vector) if session.preference_vector else []
+            _track_convergence(session, _hydrated_lv)
 
         # 5a. Merge client buffer into exposed_ids BEFORE card selection.
         # This prevents the backend from re-selecting any card the frontend
@@ -447,180 +692,32 @@ def handle_swipe_normal(
         # 6. Phase transitions (skip for action-card swipe — phase is already 'converged'
         # and no new taste evidence was recorded, so transitions would be spurious).
         if not _is_action_card:
-            like_count = len(_hydrated_lv) if _hydrated_lv is not None else len(session.like_vectors)
+            _enter_analyzing_if_ready(session, _hydrated_lv)
+        _recent_actions_window = _converge_if_ready(session, _is_action_card)
 
-            if session.phase == 'exploring' and swipe_rules.should_enter_analyzing(like_count):
-                session.phase = 'analyzing'
-                # Reset convergence state: the analyzing phase tracks Delta-V between K-Means
-                # centroids, but `previous_pref_vector` currently holds the exploring-phase
-                # preference_vector (a different physical quantity). Clearing both prevents
-                # the first analyzing Delta-V from being a cross-metric centroid-vs-pref_vector
-                # distance. Matches the reset pattern in the "Reset and keep going" action-card
-                # path above. See research/spec/requirements.md Section 11 Tier A Topic 10.
-                session.convergence_history = []
-                session.previous_pref_vector = []
-                logger.info('Session %s: exploring -> analyzing (likes=%d)', session.session_id, like_count)
-
-        _convergence_window = RC.get('convergence_window', 3)
-        _recent_action_window = max(_convergence_window, session_pool.recent_actions_window())
-        _recent_actions_window = _recent_actions(session, _recent_action_window)
-        _recent_convergence_actions = _recent_actions_window[-_convergence_window:]
-        if not _is_action_card and session.phase == 'analyzing' and (
-            swipe_rules.convergence_floor_met(session_pool.swipes_in_session(session))
-        ) and engine.check_convergence(
-            session.convergence_history,
-            RC.get('convergence_threshold', 0.13),
-            _convergence_window,
-            _recent_convergence_actions,
-            RC.get('convergence_min_recent_likes', 0),
-        ):
-            session.phase = 'converged'
-            logger.info('Session %s: analyzing -> converged', session.session_id)
-
-        # 6b. Pool exhaustion guard (§5.6 + §6 implementation requirement A4):
-        # If remaining pool < 5 buildings, escalate to next filter relaxation tier
-        # to extend the pool with new candidates before card selection.
-        # refresh_pool_if_low mutates session.pool_ids/pool_scores/current_pool_tier
-        # in-place when escalation fires.
+        # 6b. Pool refresh, then 7. pool exhaustion.
         _tier_before_refresh = session.current_pool_tier
-        _pool_refreshed_v2 = False
-        if session.phase not in ('converged', 'completed'):
-            _pool_refreshed_v2 = session_pool.refresh_if_low(session, _hydrated_lv)
-        _pool_escalation_fired = session.current_pool_tier != _tier_before_refresh
-
-        # 7. Check pool exhaustion (hard-empty fallback after refresh attempt)
-        remaining = [pid for pid in session.pool_ids if pid not in set(session.exposed_ids)]
-        if not remaining and session.phase not in ('converged', 'completed'):
-            session.phase = 'converged'
-            logger.info('Session %s: pool exhausted -> converged', session.session_id)
+        _pool_refreshed_v2 = _refresh_pool(session, _hydrated_lv)
+        _converge_if_pool_exhausted(session)
 
         # 8. Card selection (taste_v2 selector for every session)
-        _selector_ctx = None
-        _card_kind = '-'
-        _v2_bid = None
-        # Does this swipe pick a real card? (mirrors the branch chain below)
-        if _is_action_card:
-            _v2_wants_card = action != 'like'
-        elif session.phase == 'converged':
-            _v2_wants_card = bool(session.action_card_shown)
-        else:
-            _v2_wants_card = session.phase in ('exploring', 'analyzing')
-        if _v2_wants_card:
-            (_v2_bid, _card_kind, _selector_ctx, pool_embeddings,
-             _embedding_stats, _v2_refreshed) = _v2_select_card(
-                session, _hydrated_lv, project, _recent_actions_window)
-            _pool_refreshed_v2 = _pool_refreshed_v2 or _v2_refreshed
-            _pool_escalation_fired = session.current_pool_tier != _tier_before_refresh
-        else:
-            pool_embeddings = engine.get_pool_embeddings(session.pool_ids)
-            # Capture IMP-7 cache stats right after the primary get_pool_embeddings call.
-            _embedding_stats = engine.get_last_embedding_call_stats() or {}
-
-        # ID selection only — DB fetch deferred to post-transaction batch call.
-        #
-        # TASTE-FLOW: When converged, do NOT force-end the session.
-        # Emit the action-card sentinel so the frontend offers "결과 보러 가기"
-        # without auto-navigating.  The sentinel is never added to exposed_ids or
-        # fetched from the buildings DB.
-        #
-        # Action-card 'dislike' (LEFT = keep exploring): select the next real card
-        # from the pool, as if convergence hadn't happened.  If pool is empty,
-        # the view sets is_analysis_completed.
-        #
-        # Action-card 'like' (RIGHT = go to report): the view returns
-        # is_analysis_completed=True so the frontend navigates to the report.
-        # We fall through to next_bid=None here; the view special-cases this.
-        if _is_action_card and action == 'like':
-            # User chose the report: signal completion to the view.
-            next_bid = None
-            _action_card_accepted = True
-        elif _is_action_card and action == 'dislike':
-            # LEFT swipe on the action card = keep exploring: pick the next real card.
-            # action_card_shown is already True, so the prompt is never re-offered.
-            next_bid = _v2_bid
-            _action_card_accepted = False
-        elif session.phase == 'converged':
-            # TASTE-FLOW emit-once: show the action card only the FIRST time
-            # convergence is reached.  Afterwards serve real cards (converged-continue).
-            if not session.action_card_shown:
-                next_bid = _ACTION_CARD_ID
-                session.action_card_shown = True
-                _action_card_accepted = False
-            else:
-                _action_card_accepted = False
-                next_bid = _v2_bid
-        elif session.phase in ('exploring', 'analyzing'):
-            _action_card_accepted = False
-            next_bid = _v2_bid
-            if not next_bid:
-                # Nothing selectable even after a forced top-up: the DB is truly spent.
-                session.phase = 'converged'
-                logger.info('Session %s: taste_v2 pool exhausted -> converged', session.session_id)
-        else:
-            _action_card_accepted = False
-            next_bid = None
-
-        # Add real cards to exposed_ids; the action-card sentinel is NEVER added.
-        if next_bid and next_bid != _ACTION_CARD_ID and next_bid not in session.exposed_ids:
-            session.exposed_ids = session.exposed_ids + [next_bid]
+        (_v2_bid, _card_kind, _selector_ctx, pool_embeddings,
+         _embedding_stats, _v2_refreshed) = _select_for_swipe(
+            session, _hydrated_lv, project, _recent_actions_window, action, _is_action_card)
+        _pool_refreshed_v2 = _pool_refreshed_v2 or _v2_refreshed
+        _pool_escalation_fired = session.current_pool_tier != _tier_before_refresh
+        next_bid, _action_card_accepted = _choose_next_bid(
+            session, action, _is_action_card, _v2_bid)
 
         _mark('select_done')
 
-        # Save session BEFORE prefetch so concurrent requests see updated exposed_ids.
-        # Only fields that changed under the lock are written (value compare against
-        # the snapshot); pool_* / original_filters / initial_batch are additionally
-        # forced when the pool was refreshed or the v2 upgrade ran, so the old
-        # "persist refresh_if_low / ensure_v2 mutations" guarantee is kept even if
-        # the compare were ever fooled.
-        _force = set()
-        if _pool_refreshed_v2:
-            _force.update(('pool_ids', 'pool_scores', 'current_pool_tier', 'original_filters'))
-        if _v2_upgraded:
-            _force.update(('pool_scores', 'original_filters', 'initial_batch'))
-        _save_fields = _changed_session_fields(session, _session_snapshot, _force)
-        if _save_fields:
-            session.save(update_fields=_save_fields)
+        _save_swipe_session(session, _session_snapshot, _pool_refreshed_v2, _v2_upgraded)
 
-        # Save copies for prefetch calculation outside transaction.
-        # saved_like_vectors is already hydrated (via _hydrated_lv computed above)
-        # so compute_sync_prefetch can pass it directly to engine functions.
-        saved_pool_ids = list(session.pool_ids)
-        saved_exposed_ids = list(session.exposed_ids)
-        saved_like_vectors = list(_hydrated_lv)
-        saved_initial_batch = list(session.initial_batch) if session.initial_batch else []
-        saved_current_round = session.current_round
-        saved_phase = session.phase
-        saved_multimodal_floor = session.multimodal_floor
-        # Cache pool_embeddings -- same pool_ids, no need to re-fetch outside transaction
-        saved_pool_embeddings = pool_embeddings
-        saved_recent_actions = list(_recent_actions_window)
-        # taste_v2 only: plain-data selector snapshot for the prefetch lookahead
-        saved_selector_ctx = _selector_ctx
-
-    # Return the data needed by the view for the post-transaction prefetch + response
-    return {
-        'session': session,
-        'project': project,
-        'next_bid': next_bid,
-        'saved_pool_ids': saved_pool_ids,
-        'saved_exposed_ids': saved_exposed_ids,
-        'saved_like_vectors': saved_like_vectors,
-        'saved_initial_batch': saved_initial_batch,
-        'saved_current_round': saved_current_round,
-        'saved_phase': saved_phase,
-        'saved_multimodal_floor': saved_multimodal_floor,
-        'saved_pool_embeddings': saved_pool_embeddings,
-        'saved_recent_actions': saved_recent_actions,
-        'saved_selector_ctx': saved_selector_ctx,
-        '_card_kind': _card_kind,
-        'pool_embeddings': pool_embeddings,
-        '_embedding_stats': _embedding_stats,
-        '_pool_escalation_fired': _pool_escalation_fired,
-        '_timing_marks': _timing_marks,
-        '_t_start': _t_start,
-        # True when user RIGHT-swiped the action card (chose the report)
-        '_action_card_accepted': _action_card_accepted,
-    }
+    return _build_swipe_result(
+        session, project, next_bid, _hydrated_lv, pool_embeddings, _recent_actions_window,
+        _selector_ctx, _card_kind, _embedding_stats, _pool_escalation_fired,
+        _timing_marks, _t_start, _action_card_accepted,
+    )
 
 
 def build_swipe_telemetry(

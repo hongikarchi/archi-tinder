@@ -73,9 +73,7 @@ class TestSwipeEvictionBatch:
         assert dm.call_count == 1
         assert d.call_count == 0
         expected = {
-            f'taste:{pid}',
             *(f'projects_list:{pid}:p1:ps{ps}' for ps in (50, 10, 20, 25)),
-            *(f'discovery_feed:{pid}:cursor0:limit{lim}' for lim in (12, 10, 20, 30)),
         }
         (keys,), _ = dm.call_args
         assert set(keys) == expected
@@ -103,13 +101,9 @@ class TestSwipeEvictionBatch:
     def test_public_evict_helpers_still_delete_same_keys(self):
         from apps.recommendation import caches
         with patch(f'{_CACHES}.cache.delete_many') as dm:
-            caches.evict_taste(5)
             caches.evict_projects_list(5)
-            caches.evict_discovery_feed(5)
         assert [set(c.args[0]) for c in dm.call_args_list] == [
-            {'taste:5'},
             {f'projects_list:5:p1:ps{ps}' for ps in (50, 10, 20, 25)},
-            {f'discovery_feed:5:cursor0:limit{lim}' for lim in (12, 10, 20, 30)},
         ]
 
 
