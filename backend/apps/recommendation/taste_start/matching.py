@@ -20,6 +20,7 @@ background thread rebuilds it, so a newly published building is not matched unti
 then. Unpublished buildings never get out: the picked ids are re-checked by primary
 key on every call (the card and embedding caches downstream do not re-check them).
 """
+import gc
 import logging
 import re
 import threading
@@ -196,27 +197,26 @@ def _load_snapshot():
 
 def _fetch_sets(snap, wanted):
     """{key: (expr, params)} -> {key: (expr, params, bool array)}, in one query."""
-    select_bools = ', '.join(f'{expr} AS t{i}' for i, (expr, _) in enumerate(wanted.values()))
-    flags = [f't{i}' for i in range(len(wanted))]
+    # One '0'/'1' string per building, not a column per tag: with 106 columns the fetched
+    # rows took over 100 MB. MATERIALIZED, or the WHERE would evaluate every tag again.
+    flags = ' || '.join(f"CASE WHEN {expr} THEN '1' ELSE '0' END" for expr, _ in wanted.values())
     sql = f"""
-        SELECT canonical_bld_id, {', '.join(flags)}
-        FROM (
-            SELECT canonical_bld_id, {select_bools}
+        WITH s AS MATERIALIZED (
+            SELECT canonical_bld_id, {flags} AS flags
             FROM canonical_v2_buildings
             WHERE is_publishable = true
-        ) s
-        WHERE {' OR '.join(flags)}
+        )
+        SELECT canonical_bld_id, flags FROM s WHERE strpos(flags, '1') > 0
     """
+    at, hits = [], bytearray()
     with connections['buildings'].cursor() as cur:
         cur.execute(sql, [p for _, params in wanted.values() for p in params])
-        rows = cur.fetchall()
-    arrays = [np.zeros(len(snap.ids), dtype=bool) for _ in wanted]
-    if rows:
-        columns = list(zip(*rows))
-        at = np.array([snap.pos.get(b, -1) for b in columns[0]])
-        known = at >= 0                                 # published after the snapshot
-        for array, column in zip(arrays, columns[1:]):
-            array[at[known]] = np.array(column, dtype=bool)[known]
+        for bld_id, row in cur:
+            if bld_id in snap.pos:                      # else published after the snapshot
+                at.append(snap.pos[bld_id])
+                hits += row.encode()
+    arrays = np.zeros((len(wanted), len(snap.ids)), dtype=bool)
+    arrays[:, at] = np.frombuffer(hits, dtype=np.uint8).reshape(-1, len(wanted)).T == ord('1')
     return {key: (*wanted[key], array) for key, array in zip(wanted, arrays)}
 
 
@@ -238,6 +238,9 @@ def _refresh(old):
     finally:
         _state['refreshing'] = False
         connections.close_all()
+        # psycopg keeps the result of a query with list parameters (= ANY) in a reference
+        # cycle: 6 MB per refresh, until a full collection, which is rare here. Takes 0.1 s.
+        gc.collect()
 
 
 def _start_refresh(old):

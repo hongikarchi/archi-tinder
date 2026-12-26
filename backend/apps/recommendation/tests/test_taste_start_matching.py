@@ -239,6 +239,18 @@ def test_new_tag_fetches_only_that_one(fake):
     assert params == [['Housing']] and ' AS t1' not in sql
 
 
+def test_several_tags_come_from_one_scan_as_one_value_per_building(fake):
+    fake.members[JP].append('new')              # published after the snapshot
+    snap = matching._snapshot()
+    use, jp, brick = matching._tag_sets(snap, [_use(), _jp(), _brick()])
+    assert use.tolist() == [False, False, False, True, False]
+    assert jp.tolist() == [False, True, False, True, True]
+    assert brick.tolist() == [True, False, False, True, False]
+    assert use.dtype == bool
+    assert len(fake.calls) == 2 and fake.calls[-1][0].count('FROM canonical_v2_buildings') == 1
+    assert fake.fetchall()[0] == ('b1', '001')
+
+
 def test_id_published_after_snapshot_is_ignored(fake):
     fake.members[JP].append('new')
     assert _ids(matching.top_matches([_jp()], limit=10)) == ['b2', 'b4', 'b5']
