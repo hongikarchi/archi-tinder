@@ -9,7 +9,7 @@ FROM python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf6
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app
 
-# requirements.aws.lock = the versions of the last production build, not the newest, but for three packages set to newer ones; its first lines say how it was made.
+# requirements.aws.lock pins every package; its first lines say how it was made.
 # Wheels only: a source compile under ARM emulation takes hours, so fail instead.
 # pip writes the bytecode one file at a time, 14 minutes there; compileall on 8 cores takes 3.
 COPY requirements.aws.lock .

@@ -70,7 +70,7 @@ Django migrations are numbered per app. Two devs creating `<app>/migrations/0042
 ## Branch model — main + develop + feature/*
 
 ```
-main (production — Railway auto-deploy on push)
+main (what production on AWS is built from; released by hand)
  ↑ squash merge from develop (admin manual, after batched verification)
 develop (integration — PR target for all feature work)
  ↑ squash merge from feature/<role>-<topic>
@@ -164,21 +164,10 @@ installed).
 ## Deploy flow (develop → main)
 
 **Full procedure: [`docs/runbooks/deploy.md`](docs/runbooks/deploy.md)** — the single
-source for releases. Summary of the shape (details, commands, ordering rules and
-history live in the runbook):
-
-1. Preconditions: develop CI green, no in-flight PR targeting develop, classify
-   every migration in the range (add-only → migrate first; drop/rename → code
-   first).
-2. `gh pr create --base main --head develop --title "Release: <date> — <summary>"`,
-   CI again, admin squash-merge (`--admin`). Railway + Vercel deploy from `main`.
-3. Apply prod migrations with `make migrate-prod` (operator step — Railway cannot
-   migrate: runtime role `make_web_app` has no DDL, INFRA-DB-1).
-4. **MANDATORY** post-deploy force-reset of `origin/develop` to `origin/main`
-   (Bug #5). The only permitted force on a shared branch — HARD RULE 4 carve-out,
-   also in `.claude/agents/git-publisher.md` § Deploy. Every other clone then runs
-   `tools/git-sync-develop.sh`, never `git pull`.
-5. Issues close via the PRs' `Closes #N`; re-measure if the hot path changed.
+source for releases. In one line: a squash merge of `develop` into `main`, then the
+operator runs the migrations, the API and the site from `main` with `infra/aws/archi.sh`.
+How `develop` follows `main` afterwards is an open decision (§5 there): no force-reset
+until it is made.
 
 ### DB connection pooling — psycopg 3 pool (INFRA-PY-2, builds on PERF-CONN-1)
 
@@ -199,8 +188,8 @@ with **Django's built-in psycopg pool** (`OPTIONS['pool']`).
   non-zero `CONN_MAX_AGE`; the pool replaces persistent connections).
   `CONN_HEALTH_CHECKS = True` becomes `ConnectionPool.check_connection` on each
   checkout. Knobs: `DB_POOL_MIN_SIZE`, `DB_POOL_MAX_SIZE`, `DB_POOL_TIMEOUT`.
-- **Ops rollback without a code deploy:** set `DB_POOL_ENABLED=false` on Railway
-  and restart -> both aliases fall back to PERF-CONN-1 persistent connections
+- **Ops rollback without a code change:** set `DB_POOL_ENABLED=false` in the
+  production settings (`docs/runbooks/deploy.md` §7) -> both aliases fall back to PERF-CONN-1 persistent connections
   (`CONN_MAX_AGE = 600`, no pool).
 - **Capacity:** Neon `max_connections = 901`. One pool per alias per gunicorn
   worker: 3 workers x `max_size` 8 x 2 aliases = **<= 48** connections per replica

@@ -12,7 +12,7 @@ Each needs its own yes.
 ## 1. The new side, with empty databases
 
 Needs: `aws login --profile archi` as the IAM user (a session lasts at most 12 hours; a command that finds it over says so and can be
-given again), Docker Desktop running, the image `archi-tinder-api:main-arm64` on this PC, npm.
+given again), Docker Desktop running, npm. The API and the site are built from `origin/main`, or from a commit named on the command line.
 
 | # | Command | Good when it ends with | min |
 |---|---|---|---|
@@ -101,14 +101,14 @@ Make DB then loads into `archi_data_back`. **Switching a second time after this 
 
 | When | Command |
 |---|---|
-| A new image | `./archi.sh deploy-api`. If it is not healthy the previous one runs again by itself |
+| A release: migrations, API, site | [docs/runbooks/deploy.md](../../docs/runbooks/deploy.md) |
+| The API does not start after `deploy-api` | nothing: the previous one runs again by itself |
 | It is healthy but wrong | `./archi.sh deploy-api back` |
-| A new site, or the last one again | `./archi.sh deploy-site`, `./archi.sh deploy-site back` |
+| The last site again | `./archi.sh deploy-site back` |
 | A changed secret | `./archi.sh deploy-api`: settings are read when the container is made |
 | What is going on | `./archi.sh status`, `./archi.sh server log` |
 | The server hangs | EC2 console > `archi` > Reboot. API and Redis start by themselves |
 | After the move: no long-lived key | `archi/app-bucket-key` belongs to a login that may use the two photo buckets only. Let the API use the server's own role instead, then delete that login and the secret |
-| A migration | not part of any of this: the container never migrates by itself |
 
 What runs on the server is the last **commit** on this PC, not the files as they are.
 

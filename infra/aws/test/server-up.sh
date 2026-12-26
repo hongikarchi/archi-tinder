@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # What server.sh meets on AWS, on this PC: an Amazon Linux 2023 machine, Neon as two servers, RDS, R2, S3, Secrets Manager, ECR.
 # Needs a finished small rehearsal in the Docker project archi-setup (its made-up data is copied):
-#   cd backend/aws-move && COMPOSE_PROJECT_NAME=archi-setup ./make-data.sh 0.02 150
+#   cd backend/aws-move && export COMPOSE_PROJECT_NAME=archi-setup DATA_IMAGE=archi-tinder-api:main-amd64 && ./make-data.sh 0.02 150 && ./reset-target.sh
 # Then: server-up.sh, and server-run.sh COMMAND for each command of server.sh. All containers are named archi-setup-*.
 set -euo pipefail
 export MSYS_NO_PATHCONV=1
@@ -35,12 +35,14 @@ psql neon2 -c 'DROP DATABASE user_data'
 psql rds -c "CREATE ROLE archi_admin LOGIN CREATEDB CREATEROLE PASSWORD 'made-by-aws-0001'; GRANT pg_signal_backend TO archi_admin"
 
 ./server-names.sh
-# The API image that the image agent built for this PC's kind of processor, and one that does not start
+# API images for this PC's kind of processor (backend/Dockerfile.aws): an old one, a new one with later tables, and one that does not start
 docker exec archi-setup-server systemctl start docker 2>/dev/null || docker exec archi-setup-server bash -c 'dnf install -y -q --setopt=keepcache=1 docker >/dev/null && systemctl start docker'
 inside() { docker exec -i archi-setup-server "$@"; }
 inside docker image inspect archi-tinder-api:main-amd64 >/dev/null 2>&1 || docker save archi-tinder-api:main-amd64 | inside docker load -q
 inside docker build -q -t registry.test:5000/archi-tinder-api:broken - <<<$'FROM archi-tinder-api:main-amd64\nCMD ["false"]' >/dev/null
 inside docker tag archi-tinder-api:main-amd64 registry.test:5000/archi-tinder-api:one
 inside docker tag archi-tinder-api:main-amd64 registry.test:5000/archi-tinder-api:two
-for tag in one two broken; do inside docker push -q registry.test:5000/archi-tinder-api:$tag; done
+inside docker image inspect archi-tinder-api:develop-amd64 >/dev/null 2>&1 || docker save archi-tinder-api:develop-amd64 | inside docker load -q
+inside docker tag archi-tinder-api:develop-amd64 registry.test:5000/archi-tinder-api:new
+for tag in one two broken new; do inside docker push -q registry.test:5000/archi-tinder-api:$tag; done
 echo 'up'

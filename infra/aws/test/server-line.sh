@@ -40,6 +40,6 @@ expect() {   # result, words, command
 }
 machine aws s3api head-bucket --bucket stub-tools >/dev/null 2>&1 || machine aws s3 mb s3://stub-tools >/dev/null
 expect 0 'logins and grants: done' databases
-expect 0 'googleusercontent.com' google-client-id
+expect 0 'googleusercontent.com' site-settings
 expect 1 'STOPPED: ' nonsense
 exit $failed

@@ -16,6 +16,8 @@
 #                         back-people          stops the API; copies user_data to user_data_back, and the photos
 # The API                 api IMAGE            start this image, or go back to the running one if it is not healthy
 #                         api-back             the previous image
+#                         migrate plan|apply IMAGE   the database changes that this image brings. apply comes from archi.sh,
+#                                              which takes a snapshot first
 #                         log                  its last lines
 set -euo pipefail
 export AWS_DEFAULT_REGION=ap-northeast-2 DOCKER_CONFIG=/run/archi/docker HOME=/root
@@ -173,11 +175,23 @@ start() {
 }
 stop() { if exists api; then docker stop -t 30 api >/dev/null; echo 'the API is stopped'; else echo 'there is no API yet'; fi; }
 swap_api() { docker stop -t 30 api >/dev/null; docker rename api api-swap; docker rename api-previous api; docker rename api-swap api-previous; }
+pull() {
+    aws ecr get-login-password | docker login -u AWS --password-stdin "${1%%/*}" >/dev/null 2>&1 || die 'ECR refuses the server'
+    patiently docker pull -q "$1" >/dev/null
+}
+migrate() {   # as the owner of the tables: the API's own login may not change them
+    local how
+    case $1 in plan) how=--plan ;; apply) how=--noinput ;; *) die 'plan or apply?' ;; esac
+    needs DATABASE SITE PICTURES
+    settings migrate /run/archi/migrate.env
+    pull "$2"
+    # A change that has to wait for a busy table makes everyone behind it wait too: after 5 s it gives up, undone, and can be repeated
+    docker run --rm --network archi --env-file /run/archi/migrate.env -e PGOPTIONS='-c lock_timeout=5s' "$2" python manage.py migrate $how
+}
 api() {
     needs DATABASE SITE PICTURES
     settings api /run/archi/api.env "$([ ! -f /var/archi/live ] || echo strict)"
-    aws ecr get-login-password | docker login -u AWS --password-stdin "${1%%/*}" >/dev/null 2>&1 || die 'ECR refuses the server'
-    patiently docker pull -q "$1" >/dev/null
+    pull "$1"
     if exists api; then   # stopped first: two of them do not fit into the memory
         docker rm -f api-previous >/dev/null 2>&1 || true
         docker stop -t 30 api >/dev/null
@@ -197,12 +211,12 @@ api() {
 }
 api_back() { exists api-previous || die 'there is no previous one'; swap_api; docker start api >/dev/null; healthy; }
 log() { docker logs --tail 80 api 2>&1; }
-google_client_id() { settings google-client-id; }
+site_settings() { settings site; }
 
 command=${1-}
 case $command in
 setup | secrets | reader | pictures-where | databases | buildings | people | open | start | stop | photos | release) ;;
-back-buildings | back-people | api | api-back | log | google-client-id) ;;
+back-buildings | back-people | api | api-back | migrate | log | site-settings) ;;
 *) die "unknown command '$command'" ;;
 esac
 exec 9>/run/archi/lock

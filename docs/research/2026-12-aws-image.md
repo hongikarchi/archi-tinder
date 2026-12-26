@@ -46,13 +46,13 @@ commit da5cbed.
 
 `backend/aws-image/`: `compose.yml` (project `archi-image`, no internet), `nginx.conf` + `site.conf` (CloudFront),
 `stub.py` (OpenAI and Gemini, late or failing on request), `smoke.py`, `long_calls.py`, `keepalive.py`.
-The database image and the example data come from the rehearsal, `backend/aws-move/` on
-`feature/claude-aws-move-rehearsal`. `REHEARSAL` is a folder with an export of that branch; in its copy of
+The database image and the example data come from the rehearsal, `backend/aws-move/`.
+`REHEARSAL` is a folder with an export of this repository; in its copy of
 `make_user_data.py` the size of the one big file is cut from 230 MB to 300 KB. `SITE` is the site, built with
 `VITE_API_BASE_URL=/api/v1` and a dummy `VITE_GOOGLE_CLIENT_ID`.
 
 ```bash
-export MSYS_NO_PATHCONV=1 REHEARSAL=<folder> SITE=<dist folder>
+export MSYS_NO_PATHCONV=1 REHEARSAL=<folder> SITE=<dist folder> TAG=develop   # images :develop-arm64 and :develop-amd64
 C="docker compose -f backend/aws-image/compose.yml"
 $C up -d --wait source-db source-files redis
 for s in seed-roles seed-buildings seed-people; do $C --profile seed run --rm --no-deps -T $s; done
@@ -62,6 +62,9 @@ $C exec -T tools python /aws-image/keepalive.py api-arm64:8000
 $C exec -T tools python /aws-image/long_calls.py                 # 3 minutes
 $C --profile seed down -v
 ```
+
+The results below are those of `main` c3ec3c8. develop with 79fe5f4, 2026-12-26: 19 of 19 on ARM and on amd64, both
+straight; db9591c also through the stand-in (its search has no streamed form any more). The migrations before it: [2026-12-first-aws-release.md](2026-12-first-aws-release.md).
 
 | Check | Result |
 |---|---|
@@ -165,7 +168,7 @@ The works bucket needs a CORS rule that allows `PUT` from the site's address.
 ## 5. Not tested
 
 - A real ARM processor: speed, start-up time (113 s emulated) and memory without emulation.
-- Memory with all buildings: the example data has 2,763 of them.
+- Memory with all buildings, for `main`'s image beyond start-up. develop's: [2026-12-first-aws-release.md](2026-12-first-aws-release.md) §4.
 - Real S3, CloudFront, RDS, TLS to the database, and access through a server role.
 - Real OpenAI and Gemini from this image.
 - Google sign-in (needs the site's real address registered at Google).

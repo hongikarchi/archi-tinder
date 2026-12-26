@@ -69,4 +69,12 @@ for text in (None, 'GEMINI_API_KEY=k\nHF_TOKEN=${{x.y}}\nOWN=${{z}}\nRAILWAY_X=1
             assert text and 'OWN' not in text
         except SystemExit:
             assert text is None or 'OWN' in text
+
+# The owner's login for migrations, and the two values that go into the site
+written = {}
+pasted.update({'railway-env': ''.join(f'{n}={"v" * 50}\n' for n in settings.NEEDED), 'db-admin': 'owner'})
+with contextlib.redirect_stdout(io.StringIO()):
+    settings.migrate('file')
+assert (written['DB_USER'], written['DB_PASSWORD'], written['BUILDINGS_DB_USER']) == ('archi_admin', 'owner', 'make_web')
+assert written['KAKAO_REDIRECT_URIS'] == 'https://s/auth/kakao/callback'
 print(f'{len(GOOD) + len(BAD)} texts, and the settings with and without Railway: ok')

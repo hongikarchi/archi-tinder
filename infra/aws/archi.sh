@@ -7,15 +7,16 @@
 #   ./archi.sh down network|data|server|web          the undo: deletes the stack
 #   ./archi.sh protect                               from here on `down` needs a longer answer. Before the first real copy
 #   ./archi.sh server COMMAND                        the commands listed in server/server.sh
-#   ./archi.sh deploy-api [back]
-#   ./archi.sh deploy-site [back]
+#   ./archi.sh server migrate plan|apply [COMMIT]    the database changes that are due; apply asks, takes a snapshot, then makes them
+#   ./archi.sh deploy-api  [back | COMMIT]           without COMMIT: origin/main, as GitHub has it now
+#   ./archi.sh deploy-api push [COMMIT]              only builds the image and brings it to AWS: nothing live changes
+#   ./archi.sh deploy-site [back | COMMIT]
 set -euo pipefail
 cd "$(dirname "$0")"
 export AWS_PROFILE=archi AWS_PAGER='' MSYS_NO_PATHCONV=1   # Git Bash would rewrite arguments such as /archi/x
 unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_REGION AWS_DEFAULT_REGION AWS_DEFAULT_PROFILE
 REGION=ap-northeast-2
 RECORD=~/.archi-aws   # outside the repository: the account used at the first check
-IMAGE=archi-tinder-api:main-arm64
 
 aws() { command aws "$@" | tr -d '\r'; }
 die() { printf 'STOPPED: %s\n' "$*" >&2; exit 1; }
@@ -128,8 +129,7 @@ check() {
     else bad "PostgreSQL 17.12 on db.t4g.small cannot be ordered ($(tail -1 <<<"$answer")). Versions offered now:
       aws rds describe-db-engine-versions --engine postgres --query 'DBEngineVersions[].EngineVersion' --profile archi"; fi
 
-    if [ "$(docker image inspect -f '{{.Architecture}}' $IMAGE 2>/dev/null)" = arm64 ]; then good "server image $IMAGE is on this PC"; else
-        bad "no ARM image $IMAGE on this PC, or Docker is not running"; fi
+    if docker info >/dev/null 2>&1; then good 'Docker, for building the API'; else bad 'Docker is not running'; fi
     if npm --version >/dev/null; then good 'npm, for building the site'; else bad 'npm is missing'; fi
     echo
     [ $problems = 0 ] || die "$problems thing(s) marked FIX above"
@@ -360,43 +360,72 @@ server() {
 > ' answer
         [ "$answer" = release ] || die 'nothing was done' ;;
     esac
-    on_server "$@"
+    if [ "$1" = migrate ]; then migrate "${@:2}"; else on_server "$@"; fi
+}
+
+migrate() {   # plan|apply, commit
+    local commit image plan answer snapshot
+    [[ ${1-} == plan || ${1-} == apply ]] || die 'server migrate plan, or server migrate apply'
+    push_image "${2-}"
+    plan=$(on_server migrate plan "$image" | tee /dev/stderr)
+    if [[ $1 == plan || $plan == *'No planned migration operations'* ]]; then return; fi
+    read -r -p 'These change the live database, right after a snapshot of it. Type: migrate
+> ' answer
+    [ "$answer" = migrate ] || die 'nothing was done'
+    snapshot=archi-before-${commit:0:12}-$(date -u +%Y%m%d%H%M%S)
+    echo "$(date +%T) snapshot $snapshot: working"
+    aws rds create-db-snapshot --db-instance-identifier "$(output data DatabaseId)" --db-snapshot-identifier "$snapshot" >/dev/null
+    aws rds wait db-snapshot-completed --db-snapshot-identifier "$snapshot"
+    echo "$(date +%T) snapshot $snapshot: complete"
+    on_server migrate apply "$image"
 }
 
 # ---------------------------------------------------------------- the two programs
+named() {   # the commit to build: the one given, or origin/main
+    git fetch -q origin
+    commit=$(git rev-parse -q --verify "${1:-origin/main}^{commit}") || die "there is no commit '$1' on this PC"
+    echo "from $(git log -1 --format='%h %s' "$commit")"
+}
 WORKDIR=
 cleanup() { [ -z "$WORKDIR" ] || rm -rf "$WORKDIR"; WORKDIR=; }
 trap cleanup EXIT
 
-deploy_api() {
-    local registry image try
-    if [ "${1-}" = back ]; then on_server api-back; return; fi
-    [ "$(docker image inspect -f '{{.Architecture}}' $IMAGE 2>/dev/null)" = arm64 ] || die "there is no image $IMAGE for ARM on this PC"
+push_image() {   # commit. Leaves the image's address in $image of whoever calls
+    local registry try
+    named "${1-}"
     registry=$ACCOUNT.dkr.ecr.$REGION.amazonaws.com
-    image=$registry/archi-tinder-api:$(docker image inspect -f '{{.Id}}' $IMAGE | cut -c8-19)
+    image=$registry/archi-tinder-api:${commit:0:12}
     for try in {1..60}; do   # `up data` makes it in its first minutes
         if aws ecr describe-repositories --repository-names archi-tinder-api >/dev/null 2>&1; then break; fi
         [ "$try" -lt 60 ] || die 'the image repository is not there: ./archi.sh up data'
         sleep 5
     done
-    # A Docker settings folder of its own, gone afterwards: the 12-hour ECR login does not stay on this PC
+    if aws ecr describe-images --repository-name archi-tinder-api --image-ids "imageTag=${commit:0:12}" >/dev/null 2>&1; then return; fi
+    git cat-file -e "$commit:backend/Dockerfile.aws" 2>/dev/null || die 'this commit is older than the move to AWS: it has no backend/Dockerfile.aws'
     WORKDIR=$(cygpath -m "$(mktemp -d)")   # Docker is a Windows program: it takes /tmp/... for a folder of drive C
     trap cleanup EXIT   # again, because in `up all` this runs in the background, where the outer one does not count
+    git -C ../.. archive "$commit" backend | tar x -C "$WORKDIR"   # only what is committed: no .env
+    docker buildx build --platform linux/arm64 --load -f "$WORKDIR/backend/Dockerfile.aws" -t "$image" "$WORKDIR/backend"
+    # A Docker settings folder of its own, gone afterwards: the 12-hour ECR login does not stay on this PC
     DOCKER_HOST=$(docker context inspect --format '{{.Endpoints.docker.Host}}')
     export DOCKER_HOST DOCKER_CONFIG=$WORKDIR
     # Not `docker login`: it would use the Windows password store, which refuses tokens as long as those after `aws login`
     printf '{"auths":{"%s":{"auth":"%s"}}}' "$registry" "$(printf 'AWS:%s' "$(aws ecr get-login-password)" | base64 -w0)" >"$WORKDIR/config.json"
-    docker tag $IMAGE "$image"
     # Only the image: with its build record beside it, a second push of the same image can leave the tag on that record
     docker push -q --platform linux/arm64 "$image"
     docker rmi "$image" >/dev/null
     cleanup
     unset DOCKER_HOST DOCKER_CONFIG
-    if [ "${1-}" = push ]; then return; fi   # RUN.md does this early, while the database is still being made
-    on_server api "$image"
+}
+deploy_api() {
+    local commit image
+    case ${1-} in
+    back) on_server api-back ;;
+    push) push_image "${2-}" ;;   # early, while the database is still being made, or before a release
+    *) push_image "${1-}"; on_server api "$image" ;;
+    esac
 }
 
-SITE_BRANCH=feature/claude-aws-image   # `main` plus the patch for AWS
 upload() { aws s3 cp "$1" "s3://$bucket/$2" --cache-control "$3" --content-type "$4" --only-show-errors; }
 type_of() {   # named here, because the AWS command would ask Windows
     case $1 in
@@ -406,7 +435,7 @@ type_of() {   # named here, because the AWS command would ask Windows
     esac
 }
 deploy_site() {
-    local bucket commit release client file kind type
+    local bucket commit release public file kind type
     bucket=$(output web SiteBucket)
     if [ "${1-}" = back ]; then
         release=$(aws s3api list-objects-v2 --bucket "$bucket" --prefix releases/ --query 'sort_by(Contents,&Key)[-2].Key' --output text)
@@ -414,18 +443,19 @@ deploy_site() {
         aws s3 rm "s3://$bucket/$(aws s3api list-objects-v2 --bucket "$bucket" --prefix releases/ --query 'sort_by(Contents,&Key)[-1].Key' --output text)" --only-show-errors
         aws s3 cp "s3://$bucket/$release" "s3://$bucket/index.html" --only-show-errors
     else
-        commit=$(git rev-parse $SITE_BRANCH)
-        git merge-base --is-ancestor origin/main "$commit" || die "$SITE_BRANCH does not contain all of origin/main"
-        [ -z "$(git diff --name-only origin/main "$commit" -- frontend)" ] || git diff --stat origin/main "$commit" -- frontend
-        client=$(on_server google-client-id)
-        client=$(grep -oE '[0-9A-Za-z-]+\.apps\.googleusercontent\.com' <<<"$client") ||
+        named "${1-}"
+        public=$(on_server site-settings)
+        public=$(grep -oE 'VITE_[A-Z_]+=[0-9A-Za-z.-]+' <<<"$public") || true
+        [[ $public == *VITE_GOOGLE_CLIENT_ID=* ]] ||
             echo 'NOTE: built without Google sign-in. When GOOGLE_CLIENT_ID is in archi/railway-env: ./archi.sh deploy-api, then deploy-site again'
+        [[ $public == *VITE_KAKAO_REST_KEY=* ]] || echo 'NOTE: built without Kakao sign-in: KAKAO_CLIENT_ID is not in archi/railway-env'
         WORKDIR=$(mktemp -d)
         git -C ../.. archive "$commit" frontend | tar x -C "$WORKDIR"
         (
             cd "$WORKDIR/frontend"
             npm ci --no-audit --no-fund --loglevel=error
-            VITE_API_BASE_URL=/api/v1 VITE_GOOGLE_CLIENT_ID=$client VERCEL_GIT_COMMIT_SHA=$commit npm run build
+            # shellcheck disable=SC2086
+            env $public VITE_API_BASE_URL=/api/v1 VERCEL_GIT_COMMIT_SHA="$commit" npm run build
         ) | tail -5
         cd "$(cygpath -m "$WORKDIR")/frontend/dist"
         for kind in $(find assets -type f | sed 's/.*\.//' | sort -u); do   # these names change with their content
@@ -453,7 +483,7 @@ check | status | protect) who "$1"; "$1" ;;
 up) one_of "${2-}" all; who up; "up_$2" "${@:3}" ;;
 down) one_of "${2-}" ''; who down; down "$2" ;;
 server) [ -n "${2-}" ] || die 'which command? See server/server.sh'; who server; server "${@:2}" ;;
-deploy-api) who deploy; deploy_api "${2-}" ;;
+deploy-api) who deploy; deploy_api "${@:2}" ;;
 deploy-site) who deploy; deploy_site "${2-}" ;;
 *) sed -n '2,/^set/{/^#/p}' archi.sh; exit 1 ;;
 esac
