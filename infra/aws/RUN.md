@@ -1,6 +1,6 @@
 # Run sheet: ArchiTinder on AWS
 
-One command per step, from Git Bash in `infra/aws/`. Every command may be given again: it goes on where the last one stopped.
+One command per step, in `infra/aws/`: from Git Bash on Windows, from Terminal on a Mac ([section 7](#7-from-a-mac)). Every command may be given again: it goes on where the last one stopped.
 A line that begins with `STOPPED` says what to do. The plan behind this is in
 [docs/research/2026-12-aws-move](../../docs/research/2026-12-aws-move/); what each file does is at the top of the file.
 
@@ -129,3 +129,22 @@ What runs on the server is the last **commit** on this PC, not the files as they
 
 **Fallback, a server without a public address:** `./archi.sh down web`, `./archi.sh down server`, `./archi.sh up network nat`, then
 `./archi.sh up all`. The NAT gateway costs extra every month. The databases stay; the server and the site's address are new.
+
+## 7. From a Mac
+
+`archi.sh` needs nothing from Homebrew. These have to be there: git (`xcode-select --install`), Docker Desktop, running, Node.js 22 with npm,
+and a current AWS CLI 2, one that knows `aws login`. `raw_upload.py`, which no release needs, also wants [uv](https://docs.astral.sh/uv/).
+
+Once per Mac, and the second line again when a session is over:
+
+```bash
+aws configure set region ap-northeast-2 --profile archi
+aws login --profile archi                       # as the IAM user archi-admin, in the browser
+mkdir -p ~/.archi-aws
+aws sts get-caller-identity --profile archi --query Account --output text | sed 's/$/ ap-northeast-2/' >~/.archi-aws/account
+./archi.sh status
+```
+
+`~/.archi-aws/account` holds the account number and the region. `archi.sh` refuses every other account, so make the file only while signed
+in to ours, and never commit it. `./archi.sh check` makes it too, but **`check` is not read-only**: when it has no trial noted in
+`~/.archi-aws/probe`, it makes a switched-off CloudFront distribution, which the next `check` deletes.
