@@ -28,8 +28,8 @@ run `./tools/install-hooks.sh` directly instead.
 | Role | Owner | Primary territory |
 |---|---|---|
 | **A** | Algorithm | `backend/apps/recommendation/engine.py`, `backend/apps/recommendation/services/{embeddings,rerank,generation,_gemini}.py`, `backend/config/settings.py` (RECOMMENDATION dict only), `backend/tests/` (algorithm tests: `test_topic*`, `test_hyde`, `test_hybrid_retrieval`, `test_imp*`, `test_confidence`, etc.) |
-| **B** | Post-swipe SNS | `backend/apps/social/`, `backend/apps/profiles/`, `frontend/src/pages/FirmProfilePage.jsx`, `UserProfilePage.jsx`, `BoardDetailPage.jsx`, `frontend/src/api/social.js`, `frontend/src/api/profiles.js`, `frontend/src/components/profile/` (BoardCard, BioPersonaFlipCard, DescriptionAboutFlipCard, ProjectCard, ArticleCard, InfoCol) |
-| **C** (admin) | Everything else | `backend/apps/accounts/`, `backend/apps/recommendation/views/sessions.py`, `views/projects.py`, `views/swipe.py`, `views/reports.py`, `views/telemetry.py`, `frontend/src/pages/SwipePage.jsx`, `TasteStartPage.jsx`, `DiscoveryPage.jsx`, `LikedProjectsPage.jsx` / `LikedOfficesPage.jsx`, `LoginPage.jsx`, `ResultsPage.jsx`, Django admin, deployment config |
+| **B** | Post-swipe SNS | `backend/apps/social/`, `backend/apps/profiles/`, `frontend/src/pages/UserProfilePage.tsx`, `BoardDetailPage.tsx`, `frontend/src/api/social.ts`, `frontend/src/api/profiles.ts`, `frontend/src/components/profile/` (BoardCard, BioPersonaFlipCard, DescriptionAboutFlipCard, ProjectCard, ArticleCard, InfoCol) |
+| **C** (admin) | Everything else | `backend/apps/accounts/`, `backend/apps/recommendation/views/sessions.py`, `views/projects.py`, `views/swipe.py`, `views/reports.py`, `views/telemetry.py`, `frontend/src/pages/SwipePage.tsx`, `TasteStartPage.tsx`, `DiscoveryPage.tsx`, `LoginPage.tsx`, `ResultsPage.tsx`, Django admin, deployment config |
 
 ## Shared / coordinated edit files
 
@@ -41,9 +41,9 @@ These files are touched by 2+ roles. Default merge strategy is **append-only** w
 |---|---|---|
 | `backend/apps/recommendation/views/__init__.py` | Re-export barrel | New imports go at the bottom |
 | `backend/apps/recommendation/services/__init__.py` | Re-export barrel | New imports go at the bottom |
-| `frontend/src/api/client.js` | Re-export barrel | New `export * from './<feature>.js'` at the bottom |
+| `frontend/src/api/client.ts` | Re-export barrel | New `export * from './<feature>.ts'` at the bottom |
 | `backend/config/urls.py` | Root URL include — every new Django app gets a line here | Append at the bottom of the `urlpatterns` list |
-| `frontend/src/App.jsx` `<Routes>` block | Every new page registers a `<Route>` here | Append new routes at the bottom of `<Routes>` (the surrounding component logic is order-sensitive — see below) |
+| `frontend/src/App.tsx` `<Routes>` block | Every new page registers a `<Route>` here | Append new routes at the bottom of `<Routes>` (the surrounding component logic is order-sensitive — see below) |
 | `backend/.env.example` / `frontend/.env.example` | New env vars | Append to the bottom; comment what the var does |
 | `backend/requirements.txt` | New Python deps | Append; pin versions |
 
@@ -53,8 +53,8 @@ These files are touched by 2+ roles. Default merge strategy is **append-only** w
 |---|---|---|
 | `backend/apps/recommendation/serializers.py` | Touchpoint between A's algorithm output and C's API contract | A and C may both add fields — coordinate field names |
 | `backend/config/settings.py` | A owns RECOMMENDATION dict + tunable params; B/C add `INSTALLED_APPS`, middleware, throttles | Single file, multiple sections — announce which section you'll edit |
-| `frontend/src/App.jsx` (non-`<Routes>` body) | Shared `useEffect`/handlers/imports section | Touch only if a new feature genuinely needs cross-page state plumbing; otherwise stay inside your page |
-| `frontend/src/components/profile/InfoCol.jsx` | Tiny shared component (B-extracted, may be reused) | If a non-B role needs to extend it, propose a generalization in PR |
+| `frontend/src/App.tsx` (non-`<Routes>` body) | Shared `useEffect`/handlers/imports section | Touch only if a new feature genuinely needs cross-page state plumbing; otherwise stay inside your page |
+| `frontend/src/components/profile/InfoCol.tsx` | Tiny shared component (B-extracted, may be reused) | If a non-B role needs to extend it, propose a generalization in PR |
 | `frontend/package.json` / `frontend/package-lock.json` | New JS deps | Run `npm install` AFTER pulling main; never hand-edit the lock file; commit both files together |
 
 ### Migrations (always coordinate)
@@ -247,7 +247,7 @@ If two roles need to edit the same file, coordinate via:
 
 1. **Sequencing** — one merges first, the other rebases.
 2. **Pre-discussion** — quick async note in PR or chat before parallel work.
-3. **Refactor split** — if conflict happens repeatedly on the same file, split it further into per-feature modules (precedent: `views.py` → `views/` package, `services.py` → `services/` package, `client.js` → `api/*.js`, `UserProfilePage.jsx` + `FirmProfilePage.jsx` → `components/profile/`).
+3. **Refactor split** — if conflict happens repeatedly on the same file, split it further into per-feature modules (precedent: `views.py` → `views/` package, `services.py` → `services/` package, `client.ts` → `api/*.ts`, `UserProfilePage.tsx` → `components/profile/`).
 
 ## Common scenarios
 
@@ -261,10 +261,10 @@ If two roles need to edit the same file, coordinate via:
 
 ### Adding a new frontend page
 
-1. Create the page under `frontend/src/pages/<name>.jsx`
-2. Add `<Route>` in **`frontend/src/App.jsx`** at the bottom of the `<Routes>` block (announce in chat)
-3. If the page uses a new API endpoint, add a function to the appropriate `frontend/src/api/<feature>.js` module (or create a new feature file + `export * from` line in `client.js`)
-4. If the page needs a tab on `TabBar`: that's a B/C coordination point — discuss before editing `frontend/src/components/TabBar.jsx`
+1. Create the page under `frontend/src/pages/<name>.tsx`
+2. Add `<Route>` in **`frontend/src/App.tsx`** at the bottom of the `<Routes>` block (announce in chat)
+3. If the page uses a new API endpoint, add a function to the appropriate `frontend/src/api/<feature>.ts` module (or create a new feature file + `export * from` line in `client.ts`)
+4. If the page needs a tab on `TabBar`: that's a B/C coordination point — discuss before editing `frontend/src/components/TabBar.tsx`
 
 ### Adding a backend dependency (any role)
 

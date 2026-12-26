@@ -18,18 +18,16 @@
 /backend/tests/test_hyde*                                    @hongikarchi
 /backend/tests/test_hybrid_retrieval*                        @hongikarchi
 /backend/tests/test_imp*                                     @hongikarchi
-/backend/tests/test_chat_phase*                              @hongikarchi
 /backend/tests/test_confidence*                              @hongikarchi
 /docs/algorithm.md                                           @hongikarchi
 
 # ===== Role B — SNS / post-swipe =====
 /backend/apps/social/                                        @hongikarchi
 /backend/apps/profiles/                                      @hongikarchi
-/frontend/src/pages/UserProfilePage.jsx                      @hongikarchi
-/frontend/src/pages/FirmProfilePage.jsx                      @hongikarchi
-/frontend/src/pages/BoardDetailPage.jsx                      @hongikarchi
-/frontend/src/api/social.js                                  @hongikarchi
-/frontend/src/api/profiles.js                                @hongikarchi
+/frontend/src/pages/UserProfilePage.tsx                      @hongikarchi
+/frontend/src/pages/BoardDetailPage.tsx                      @hongikarchi
+/frontend/src/api/social.ts                                  @hongikarchi
+/frontend/src/api/profiles.ts                                @hongikarchi
 /frontend/src/components/profile/                            @hongikarchi
 
 # ===== Role C — Admin (catch-all) =====

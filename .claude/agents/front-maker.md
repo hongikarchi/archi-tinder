@@ -37,7 +37,7 @@ Run the validation chain (lint → build) in one shot:
 For targeted lint on specific files during edit cycles (faster):
 
 ```bash
-./tools/check-frontend.sh src/pages/X.jsx src/api/y.js
+./tools/check-frontend.sh src/pages/X.tsx src/api/y.ts
 ```
 
 Both exit non-zero on failure. Fix and re-run before reporting done. Warnings are

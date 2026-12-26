@@ -30,7 +30,7 @@ Given: list of issues from orchestrator/security -> translate into precise fix o
 ### CHECK THESE
 **API contract**
 - Does the endpoint URL, method, request body, and response shape match on both sides?
-- Does `client.js` send the exact field names the backend expects?
+- Does `client.ts` send the exact field names the backend expects?
 - Does `normalizeCard()` correctly map backend fields to frontend fields?
 
 **Logic bugs**
@@ -67,7 +67,7 @@ or:
 REVIEWER: FAIL
 Issues:
 1. [back-maker] views.py:152 -- building_id not validated before DB insert
-2. [front-maker] client.js:134 -- missing await on api.getBuildings()
+2. [front-maker] client.ts:134 -- missing await on api.getBuildings()
 3. [both] API mismatch: backend returns `predicted_images`, frontend expects `predicted_like_images`
 ```
 
@@ -82,7 +82,7 @@ back-maker:
 - Use canonical_v2_buildings query: SELECT 1 FROM canonical_v2_buildings WHERE canonical_bld_id = %s AND is_publishable = true
 
 front-maker:
-- client.js line ~134: add await before api.getBuildings() call
+- client.ts line ~134: add await before api.getBuildings() call
 - Normalize field: change `result.predicted_like_images` to `result.predicted_images || result.predicted_like_images`
 ```
 
