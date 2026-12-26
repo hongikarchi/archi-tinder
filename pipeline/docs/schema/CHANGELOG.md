@@ -1,6 +1,6 @@
 # archi_data schema / release changelog
 
-Neon `archi_data` (production endpoint `ep-broad-hat-a1jaomn7`). One entry per make_db
+Neon `archi_data` (production endpoint `<prod-endpoint>`). One entry per make_db
 release that touches `archi_data`. Each entry must be accompanied by a refreshed
 `docs/schema/archi_data.schema.json` (`tools/neon_schema_snapshot.py`) and a clean
 `--compare` run. Rules: `docs/HANDOFF_ARCHIBE_DB.md` §8.

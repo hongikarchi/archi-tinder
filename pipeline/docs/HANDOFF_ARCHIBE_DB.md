@@ -22,14 +22,14 @@
         │  tools/canonical_v2_tag_stats_build.py --with-r4                  (owner만)
         ▼
  ┌──────────────────────── Neon project (ap-southeast-1) ────────────────────────┐
- │  branch: production (endpoint ep-broad-hat-a1jaomn7)                          │
+ │  branch: production (endpoint <prod-endpoint>)                                │
  │    DB archi_data  ── public.canonical_v2_buildings / _architects / _tag_*     │
  │                      (pgvector 0.8.0)      writer: neondb_owner              │
  │                                            reader: make_web (SELECT only)    │
  │    DB user_data   ── Django auth/profiles/swipes (archi-tinder 마이그레이션)   │
  │                                            app role: make_web_app            │
  │                                                                               │
- │  branch: dev-ksangjo (production child, endpoint ep-weathered-base-a1xc6frq)  │
+ │  branch: dev-ksangjo (production child, endpoint <dev-ksangjo-endpoint>)      │
  │    archi_data  ── public = prod 복사본, + schema vnext_preview(mock)          │
  │    user_data   ── prod 복사본 (마이그레이션 실험 가능)                          │
  └───────────────────────────────────────────────────────────────────────────────┘
@@ -56,8 +56,8 @@
 
 | 환경 | Neon 위치 | archi_data | user_data | 누가 쓰나 | 리셋 |
 |---|---|---|---|---|---|
-| **prod** | branch `production`, endpoint `ep-broad-hat-a1jaomn7` | 실 데이터, owner 로더만 쓰기 | Django prod (Railway) | 서비스 운영 | — |
-| **dev-ksangjo** | branch `dev-ksangjo` (production child, endpoint `ep-weathered-base-a1xc6frq`, 2026-10-16 생성, 자동삭제 없음) | public = prod 복사 + `vnext_preview` (mock) | prod 복사, 마이그레이션 실험 | ksangjo 로컬/프리뷰 | prod에서 reset (§8-2) |
+| **prod** | branch `production`, endpoint `<prod-endpoint>` | 실 데이터, owner 로더만 쓰기 | Django prod (Railway) | 서비스 운영 | — |
+| **dev-ksangjo** | branch `dev-ksangjo` (production child, endpoint `<dev-ksangjo-endpoint>`, 2026-10-16 생성, 자동삭제 없음) | public = prod 복사 + `vnext_preview` (mock) | prod 복사, 마이그레이션 실험 | ksangjo 로컬/프리뷰 | prod에서 reset (§8-2) |
 | **local** | 개발자 PC의 Django → dev-ksangjo 브랜치 접속 | 위와 동일 | 위와 동일 | 개발 | — |
 
 로컬 셋업 절차: archi-tinder 리포 `docs/runbooks/local-setup.md`.

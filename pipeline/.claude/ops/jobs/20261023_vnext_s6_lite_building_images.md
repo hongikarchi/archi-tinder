@@ -223,7 +223,7 @@ make_web 영향: `building_images.url = display_cover_url` / `all_images` url �
 
 | 대상 | 모드 | 결과 |
 |---|---|---|
-| dev-ksangjo (`ep-weathered-base-a1xc6frq`) | dry-run | PASS, rollback (table_existed false, inserted 699,038, 9/9 checks) |
+| dev-ksangjo (`<dev-ksangjo-endpoint>`) | dry-run | PASS, rollback (table_existed false, inserted 699,038, 9/9 checks) |
 | prod (`archi_data`, neondb_owner) | dry-run | PASS, rollback (동일) |
 | prod | **apply** | **PASS, committed** — 699,038행 / 39,248동, missing_parents 0, content md5 local == db `7cae88f65de70215ea0a72adadd57451`, make_web SELECT grant 확인 |
 | dev-ksangjo | **apply** (2026-10-27) | **PASS, committed** — prod와 동일 수치·md5. dev `--compare` prod 스냅샷: schema identical, data identical |

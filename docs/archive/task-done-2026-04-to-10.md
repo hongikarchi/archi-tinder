@@ -457,7 +457,7 @@ _(2026-07-13 BACK-PERFORMANCE-5a 출하(`afc0b88`): 리더에 stage별 p50/p95 +
 - **근본 원인 후보**: `DATABASES['buildings']`에 `CONN_MAX_AGE` 무 → 매 요청 Neon 신규 TLS 커넥션. 단 이는 **문서화된 소유권 결정**(Make-DB 소유 프로젝트에 앱 영구 커넥션 금지, CONTRIBUTING.md § Buildings-DB connection pooling) — 직접 CONN_MAX_AGE 추가는 소유권 위반. **승인된 해법 = Neon 서버측 pooler**: `BUILDINGS_DB_HOST`를 `ep-<id>-pooler.<region>...`로 (Railway env + 로컬 .env, user-applied, 코드 0줄). 2026-07-07 실측: connect tail max 2059→517ms 평탄화.
 - **p95 드라이버 = select (1389ms)** — cache miss 시 select p50 2.5배(1032 vs 412; miss 시 `get_pool_embeddings`가 buildings DB fetch = 같은 커넥션 비용). max 82s outlier 1건 = Neon autosuspend cold-start 추정 — pooler로는 안 잡힘, 별도(autosuspend 설정 or keepalive).
 - **가설 기각 2건**: ① embed cold-miss 지배 가설(2026-06-04 deferred 노트) — embed p50 75ms, 총량의 5%뿐. ② warmup 가설 — 세션내 1-2번째 swipe(p50 1577ms)가 3+번째(1650ms)보다 오히려 빠름.
-- **✅ pooler 적용 완료 (2026-07-13, user 전권 승인)**: Railway `archi-tinder` 서비스(production) `BUILDINGS_DB_HOST` → `ep-broad-hat-a1jaomn7-pooler.ap-southeast-1.aws.neon.tech` 플립 + 로컬 `backend/.env` 동일 플립(gitignored). 배포 `049e3b8a` SUCCESS, gunicorn 워커 3 클린 부팅(DB/커넥션 에러 0). 검증: prod buildings 역할(`make_web`)로 pooler 호스트 직접 SELECT → 36,673 publishable buildings 정상. 참고: prod app DB(`DB_HOST`=동일 엔드포인트 ep-broad-hat, DB=user_data)와 buildings(DB=archi_data)가 같은 Neon 엔드포인트 공유 — `default` alias는 CONN_MAX_AGE=600 유지, buildings만 pooler로(CONTRIBUTING.md 명시대로).
+- **✅ pooler 적용 완료 (2026-07-13, user 전권 승인)**: Railway `archi-tinder` 서비스(production) `BUILDINGS_DB_HOST` → `<prod-endpoint>-pooler.ap-southeast-1.aws.neon.tech` 플립 + 로컬 `backend/.env` 동일 플립(gitignored). 배포 `049e3b8a` SUCCESS, gunicorn 워커 3 클린 부팅(DB/커넥션 에러 0). 검증: prod buildings 역할(`make_web`)로 pooler 호스트 직접 SELECT → 36,673 publishable buildings 정상. 참고: prod app DB(`DB_HOST`=동일 엔드포인트 ep-broad-hat, DB=user_data)와 buildings(DB=archi_data)가 같은 Neon 엔드포인트 공유 — `default` alias는 CONN_MAX_AGE=600 유지, buildings만 pooler로(CONTRIBUTING.md 명시대로).
 - **잔여 액션**: ① 트래픽 쌓인 뒤(수일) `session_metrics_report --days 7` 재실측(before/after — prefetch p50 888ms 개선 확인) → ② 잔여 병목이면 후보: 스레드측 bcard warm-hydration(fast-swiper 트레이드오프 있음, swipe.py:85 주석), prefetch 구간 sub-split 계측(connect vs query vs cache), in-region 커넥션 비용 실측. ③ 82s outlier = Neon autosuspend cold-start 별도(설정 or keepalive).
 - 주의: 247건은 4-7월 코드 세대 혼합(Redis 5/26 도입·PERF-PREFETCH-CHAIN 6월 배포 전 데이터 포함) — stage 지배 구도는 유효하나 절대값은 pooler 플립 후 재실측이 기준. 30일 창 n=4(저트래픽)라 90일 창 채택. 원데이터 `/tmp/perf5-prod-90.json`(로컬 휘발).
 
@@ -1121,8 +1121,8 @@ _(Superseded 2026-07-14: contain 고정은 OVERNIGHT-PERF-1 PR-B #267 `7b5bc17`�
 Outstanding: `BUILDINGS_DB_PASSWORD` rotate (transcript leak via railway variables grep mismatch this session) — tracked outside this entry.
 
 ### INFRA-ENV-1 — Neon dev branch 복구 + prod 격리 — RESOLVED 2026-05-25 (PR #116 `4b900da`)
-- [x] Re-provisioned persistent Neon child branch `local-dev-2` (`br-shy-thunder-a1p5glmo`, endpoint `ep-holy-band-a1w0u5am`, no TTL) off `production` via `neonctl branches create --name local-dev-2 --parent production --project-id holy-pond-45504245`.
-- [x] Repointed local `backend/.env` `DB_HOST` + `BUILDINGS_DB_HOST` from prod endpoint `ep-broad-hat-a1jaomn7` → dev endpoint `ep-holy-band-a1w0u5am`. Railway prod env untouched.
+- [x] Re-provisioned persistent Neon child branch `local-dev-2` (`br-shy-thunder-a1p5glmo`, endpoint `<old-dev-endpoint>`, no TTL) off `production` via `neonctl branches create --name local-dev-2 --parent production --project-id holy-pond-45504245`.
+- [x] Repointed local `backend/.env` `DB_HOST` + `BUILDINGS_DB_HOST` from prod endpoint `<prod-endpoint>` → dev endpoint `<old-dev-endpoint>`. Railway prod env untouched.
 - [x] Smoke verified: `manage.py check` OK; `default` host = dev endpoint; `buildings` host = dev endpoint; `auth_user` count = 3; `archi_data` current_db/user = `('archi_data', 'make_web')`; `canonical_v2_buildings` count = 39,478; `is_publishable=true` count = 36,864.
 - [x] `backend/.env.example` updated: DEV-vs-PROD endpoint discipline block + neonctl create command + dev-branch note on `BUILDINGS_DB_HOST`.
 - [x] `docs/MAKEWEB_DB_SWAP_RESPONSE.md` updated: 2026-05-25 follow-up paragraph documenting the restoration.
@@ -1284,7 +1284,7 @@ Note: TestTelemetryThreadLocal (2 tests) removed — ThreadPoolExecutor + thread
 
 ### DEV-ENV1. Local backend/.env repointed off production DB — RESOLVED 2026-05-23
 [x] Provisioned persistent Neon child branch `local-dev` (`br-rough-wildflower-a115ukd4`,
-    endpoint `ep-summer-king-a1xldgwi`, no TTL) off `production`. Contains CoW copies of
+    endpoint `<old-dev-endpoint>`, no TTL) off `production`. Contains CoW copies of
     both `user_data` (57 migrations, 2 users at branch time) and `neondb`
     (39,736 publishable buildings).
 [x] Updated 6 `.env` keys (`DB_HOST`/`DB_USER`/`DB_PASSWORD` + `BUILDINGS_*` equivalents).

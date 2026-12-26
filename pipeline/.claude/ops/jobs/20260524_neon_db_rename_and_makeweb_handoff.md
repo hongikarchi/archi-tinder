@@ -3,7 +3,7 @@
 ## Trigger
 
 Endpoint divergence discovery: make_db has been writing to production branch
-(`ep-broad-hat-a1jaomn7`) all along; make_web prod was reading `local-dev`
+(`<prod-endpoint>`) all along; make_web prod was reading `local-dev`
 branch (stale C8, 24 user tables). User decision: do all destructive ops in
 make_db side now, hand off to make_web for env+code swap only.
 

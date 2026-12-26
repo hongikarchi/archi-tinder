@@ -4,7 +4,7 @@ Owned by **Make DB** (reference-crawling repo). Django reads via raw SQL only �
 **never ORM, never migrate**.
 
 **Status as of 2026-05-24:** Live Neon DB renamed `neondb` → `archi_data`
-on the production branch (`ep-broad-hat-a1jaomn7`). Two tables remain on the
+on the production branch (`<prod-endpoint>`). Two tables remain on the
 `buildings` alias: `canonical_v2_buildings` (39,478 rows, ~93.4% publishable
 after the C23 update tightened non-publishable flagging) and the new
 `canonical_v2_architects` (14,216 firms, 4,357 recommendable — see §2b
