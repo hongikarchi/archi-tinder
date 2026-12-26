@@ -12,22 +12,22 @@ export function normalizeFilters(filters?: Record<string, any> | null) {
 }
 
 /**
- * Classify a swipe/extend error into { message, kind }.
+ * Classify a swipe/extend error into { kind, status }.
  * kind: 'network' | 'auth' | 'client' | 'server'
- * message: Korean user-facing string, or null for auth (navigate handles it).
+ * The caller picks the message (i18n `swipe.error.*`).
  */
 export function classifySwipeError(e: any) {
   const status = e?.status
   if (!status || e instanceof TypeError || e?.message?.includes('Network')) {
-    return { kind: 'network', message: '네트워크 연결을 확인해주세요. 다시 시도합니다…' }
+    return { kind: 'network', status }
   }
   if (status === 401 || status === 403) {
-    return { kind: 'auth', message: null }
+    return { kind: 'auth', status }
   }
   if (status >= 500) {
-    return { kind: 'server', message: `서버 오류 — 잠시 후 다시 시도해주세요. (${status})` }
+    return { kind: 'server', status }
   }
-  return { kind: 'client', message: `잘못된 요청입니다. (${status})` }
+  return { kind: 'client', status }
 }
 
 // Action cards have image_url = '' and don't need image preload.
