@@ -16,6 +16,8 @@ from rest_framework.views import APIView
 
 from rest_framework.exceptions import PermissionDenied
 
+from apps.pagination import paginate_queryset
+
 from .services import _process_work
 from .storage import WorksR2DisabledError, _make_s3_client, generate_presigned_put, verify_key_exists
 
@@ -124,18 +126,6 @@ class FinalizeView(APIView):
         from .models import Work
         from apps.accounts.models import UserProfile
 
-        try:
-            page = max(1, int(request.query_params.get('page', 1)))
-        except (ValueError, TypeError):
-            page = 1
-        try:
-            page_size = min(
-                _WORKS_PAGE_SIZE_MAX,
-                max(1, int(request.query_params.get('page_size', _WORKS_PAGE_SIZE_DEFAULT))),
-            )
-        except (ValueError, TypeError):
-            page_size = _WORKS_PAGE_SIZE_DEFAULT
-
         target_user_id_raw = request.query_params.get('user_id')
         is_owner_view = True
         if target_user_id_raw is not None:
@@ -154,9 +144,10 @@ class FinalizeView(APIView):
         works_qs = Work.objects.filter(owner=profile).order_by('-created_at')
         if not is_owner_view:
             works_qs = works_qs.filter(is_publishable=True)
-        total = works_qs.count()
-        offset = (page - 1) * page_size
-        page_works = works_qs[offset: offset + page_size]
+        page_works, meta = paginate_queryset(
+            works_qs, request,
+            default_size=_WORKS_PAGE_SIZE_DEFAULT, max_size=_WORKS_PAGE_SIZE_MAX,
+        )
 
         public_base = getattr(settings, 'WORKS_PUBLIC_BASE_URL', '').rstrip('/')
 
@@ -176,7 +167,12 @@ class FinalizeView(APIView):
                 'created_at': w.created_at.isoformat(),
             })
 
-        return Response({'works': results, 'total': total, 'page': page, 'page_size': page_size})
+        return Response({
+            'works': results,
+            'total': meta['total'],
+            'page': meta['page'],
+            'page_size': meta['page_size'],
+        })
 
     def post(self, request):
         from .models import Work
