@@ -25,6 +25,10 @@ import { describePromoteError, promoteErrorText } from '../components/promoteErr
 import overlayStyles from '../components/DiscoveryPromoteOverlay.module.css'
 import { preloadPhoto } from '../utils/preloadPhoto.ts'
 import { createDraftFeedbackQueue } from '../utils/draftFeedbackQueue.ts'
+import {
+  DECK_CACHE_KEY, DRAFT_ID_KEY, DRAFT_LIKES_KEY, CONTINUE_AFTER_TRIGGER_KEY, TRIGGER_CARD_ID,
+  waitForCardImage, loadDeckCache, loadSeenIds, saveSeenIds, getCardId, isTriggerCard, _clearDraftSessionStorage,
+} from '../utils/discoveryDeck.ts'
 
 // Module-level flag: false on full page reload (module not yet loaded), true after
 // the first mount within the same SPA session. Used to detect tab re-entry vs first
@@ -35,29 +39,12 @@ const PREFETCH_AT_REMAINING = 3   // fetch more when deck.length <= this
 const PHOTO_LOOK_AHEAD = 3        // cards behind the top one whose photo is requested early
 const TASTE_NUDGE_THRESHOLD = 10  // inject trigger card when draftLikeCount reaches this
 const DISCOVERY_LIKE_HARD_CAP = 50  // hard stop — block swiping, force Taste hand-off
-const DECK_CACHE_KEY = 'discovery_deck_v4' // v4: added gallery_srcset field (FRONT-UX-14-FIX) — invalidate pre-change cached decks
-const DECK_CACHE_TTL_MS = 30 * 60 * 1000  // 30 min
-const DRAFT_ID_KEY = 'discovery_draft_id'
-const DRAFT_LIKES_KEY = 'discovery_draft_likes'
-const SEEN_IDS_KEY = 'discovery_seen_ids'
-// Feature B: persists across page refresh within same session
-const CONTINUE_AFTER_TRIGGER_KEY = 'discovery_continue_after_trigger'
-
-const TRIGGER_CARD_ID = '__taste_trigger__'
 
 // Promote-to-Taste: POST timeout (every caller) and, for the blocking promote
 // (trigger-card right swipe), max wait for the first Taste card image before
 // navigating to /swipe.
 const PROMOTE_TIMEOUT_MS = 30000
 const FIRST_CARD_IMAGE_MAX_WAIT_MS = 3000
-
-// Resolves when the card's image is decoded/loaded, or after maxMs. Never rejects.
-function waitForCardImage(card, maxMs) {
-  const ready = preloadPhoto(card?.image_url, card?.image_srcset, { lookAhead: false })
-  let timer: ReturnType<typeof setTimeout>
-  const timeout = new Promise<void>(resolve => { timer = setTimeout(resolve, maxMs) })
-  return Promise.race([ready, timeout]).finally(() => clearTimeout(timer))
-}
 
 // Shake keyframes injected once per page mount
 const SHAKE_STYLE_ID = 'discovery-shake-style'
@@ -76,53 +63,6 @@ function ensureShakeStyle() {
     }
   `
   document.head.appendChild(el)
-}
-
-function loadDeckCache() {
-  try {
-    const raw = sessionStorage.getItem(DECK_CACHE_KEY)
-    if (!raw) return null
-    const parsed = JSON.parse(raw)
-    if (!parsed.ts || Date.now() - parsed.ts > DECK_CACHE_TTL_MS) return null
-    if (!Array.isArray(parsed.deck) || parsed.deck.length === 0) return null
-    return parsed
-  } catch {
-    return null
-  }
-}
-
-function loadSeenIds() {
-  try {
-    const raw = sessionStorage.getItem(SEEN_IDS_KEY)
-    if (!raw) return new Set()
-    return new Set(JSON.parse(raw))
-  } catch {
-    return new Set()
-  }
-}
-
-function saveSeenIds(set) {
-  try {
-    sessionStorage.setItem(SEEN_IDS_KEY, JSON.stringify([...set]))
-  } catch { /* quota exceeded — ignore */ }
-}
-
-function getCardId(card) {
-  return card?.canonical_bld_id || card?.image_id || card?.building_id || null
-}
-
-function isTriggerCard(card) {
-  return card?.canonical_bld_id === TRIGGER_CARD_ID || card?.__trigger === true
-}
-
-// Helper: wipe all Discovery draft sessionStorage keys and return cleared defaults.
-// Called on tab re-entry (SPA remount) to force a fresh draft start.
-function _clearDraftSessionStorage() {
-  sessionStorage.removeItem(DRAFT_ID_KEY)
-  sessionStorage.removeItem(DRAFT_LIKES_KEY)
-  sessionStorage.removeItem(DECK_CACHE_KEY)
-  sessionStorage.removeItem(SEEN_IDS_KEY)
-  sessionStorage.removeItem(CONTINUE_AFTER_TRIGGER_KEY)
 }
 
 export default function DiscoveryPage({ showToast, onLogout }) {
