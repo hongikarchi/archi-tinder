@@ -10,9 +10,6 @@ v3.2 changes vs v3.1:
   - feedback/ accepts optional draft_id; returns draft_id in response.
   - promote-to-taste/ accepts optional draft_id; falls back to most-recent draft.
   - Draft boards are visible on the user's profile (normal boards).
-
-BoardSurpriseView is preserved unchanged from v3.0 (endpoint stays, UX modal
-removal is a separate frontend task).
 """
 import logging
 import re
@@ -33,7 +30,6 @@ from rest_framework.views import APIView
 from ..models import Project, AnalysisSession
 from .. import engine
 from ..caches import (
-    get_or_build_taste,
     get_or_build_discovery_centroids,
     evict_projects_list,
     evict_user_profile_detail,
@@ -52,7 +48,7 @@ from ..discovery_feed import (  # noqa: F401
     build_discovery_chunk,
     _liked_id_only as _draft_liked_id_only,
 )
-from ._shared import _get_profile, _liked_id_only, _progress
+from ._shared import _get_profile, _progress
 
 logger = logging.getLogger('apps.recommendation')
 
@@ -693,68 +689,3 @@ class DiscoveryPromoteView(APIView):
             'progress': _progress(session),
             'filter_relaxed': current_pool_tier > 1,
         }, status=status.HTTP_201_CREATED)
-
-
-# ── BoardSurpriseView (preserved from v3.0) ───────────────────────────────────
-
-class BoardSurpriseView(APIView):
-    """
-    GET /api/v1/recommendations/board-surprise/
-
-    Returns up to 10 curated or cold-start-random buildings for the Surprise
-    Board modal. Read-only: no persistence side-effects.
-
-    Cold start (v_taste is None):
-        cards = diverse random 10 minus excluded IDs
-        title = "Discover something new"
-        rationale = "A diverse starter pack"
-
-    Warm (v_taste exists):
-        cards = taste_ranked_page at offset 0, limit 10
-        title = "Curated for you"
-        rationale = "Based on your taste so far"
-    """
-    permission_classes = [IsAuthenticated]
-
-    def get(self, request):
-        profile = _get_profile(request)
-        if profile is None:
-            return Response({'detail': 'unauthenticated'}, status=status.HTTP_401_UNAUTHORIZED)
-
-        # Build exclusion set (all user projects incl. draft)
-        projects = Project.objects.filter(user=profile).values('liked_ids', 'disliked_ids')
-        liked_ids = []
-        disliked_ids = []
-        for project in projects:
-            liked_ids.extend(_liked_id_only(project.get('liked_ids')))
-            disliked_ids.extend(project.get('disliked_ids') or [])
-
-        # BACK-RECOMMEND-4: include buildings liked via UserProfile.liked_building_ids
-        profile_liked_bld_ids = [
-            bid for bid in list(profile.liked_building_ids or [])
-            if isinstance(bid, str)
-        ]
-        exclude_ids = []
-        seen = set()
-        for bid in liked_ids + disliked_ids + profile_liked_bld_ids:
-            if isinstance(bid, str) and bid not in seen:
-                exclude_ids.append(bid)
-                seen.add(bid)
-        exclude_set = set(exclude_ids)
-
-        v_taste = get_or_build_taste(profile)
-        if v_taste is None:
-            cards = engine.get_diverse_random(n=10, filters=None)
-            cards = [card for card in cards if card.get('canonical_bld_id') not in exclude_set]
-            return Response({
-                'cards': cards,
-                'title': 'Discover something new',
-                'rationale': 'A diverse starter pack',
-            })
-
-        cards = engine.taste_ranked_page(v_taste, exclude_ids, limit=10, offset=0)
-        return Response({
-            'cards': cards,
-            'title': 'Curated for you',
-            'rationale': 'Based on your taste so far',
-        })

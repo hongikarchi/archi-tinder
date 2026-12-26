@@ -2,16 +2,6 @@ from rest_framework import serializers
 from .models import Office
 
 
-class OfficeProjectLinkInlineSerializer(serializers.Serializer):
-    """Project card embed shape inside OfficeSerializer.projects[]."""
-    building_id = serializers.CharField()
-    name_en = serializers.CharField(required=False, allow_blank=True)
-    image_url = serializers.URLField(required=False, allow_blank=True)
-    year = serializers.IntegerField(required=False, allow_null=True)
-    program = serializers.CharField(required=False, allow_blank=True)
-    city = serializers.CharField(required=False, allow_blank=True)
-
-
 class OfficeSerializer(serializers.ModelSerializer):
     """Matches designer's MOCK_OFFICE shape per FirmProfilePage.jsx.
 

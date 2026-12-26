@@ -5,7 +5,6 @@ Tests cover:
   - DiscoveryFeedView GET (cold Tier-1, warm Tier-2/3, buffer param, 401)
   - DiscoveryFeedbackView POST (like, dislike, draft_id in/out, validation errors, 401)
   - DiscoveryPromoteView POST (by draft_id, most-recent fallback, 400 no likes)
-  - BoardSurpriseView GET (cold, warm, 401)
   - compute_discovery_tier tier-boundary logic (project_count excludes drafts)
   - create_discovery_draft always creates a new board
   - get_discovery_draft ownership + prefix guard
@@ -31,8 +30,6 @@ from apps.recommendation.discovery_feed import (
     _interleave_local_global,
     _greedy_fps,
 )
-
-_FAKE_TASTE_VEC = np.array([0.1] * 384, dtype=np.float64)
 
 
 def _card(building_id):
@@ -772,62 +769,6 @@ def test_promote_returns_400_when_no_draft_exists(auth_client):
     )
     assert resp.status_code == 400
     assert resp.json().get('detail') == 'not_enough_likes'
-
-
-# ── BoardSurpriseView tests (preserved) ───────────────────────────────────────
-
-@pytest.mark.django_db
-def test_surprise_cold_start_returns_random(auth_client):
-    """Zero likes → cold start; title must contain 'Discover'.
-
-    get_or_build_taste must be mocked to None to guarantee the cold branch
-    runs regardless of LocMemCache state from previous tests in the same
-    pytest session (LocMemCache does not reset between tests).
-    """
-    with patch('apps.recommendation.views.discovery.get_or_build_taste', return_value=None), \
-         patch('apps.recommendation.views.discovery.engine.get_diverse_random') as mocked:
-        mocked.return_value = _make_cards([f'B{i:03d}' for i in range(10)])
-        resp = auth_client.get('/api/v1/recommendations/board-surprise/')
-        payload = resp.json()
-
-    assert resp.status_code == 200
-    assert 'Discover' in payload['title']
-    assert len(payload['cards']) == 10
-    assert 'rationale' in payload
-
-
-@pytest.mark.django_db
-def test_surprise_warm_returns_taste_ranked(auth_client, user_profile):
-    """At least one like → warm path; title contains 'Curated'; excluded IDs absent from cards."""
-    Project.objects.create(
-        user=user_profile,
-        name='Surprise Project',
-        liked_ids=[
-            {'id': 'L001', 'intensity': 1.0},
-            {'id': 'L002', 'intensity': 1.0},
-        ],
-        disliked_ids=['D001'],
-    )
-
-    cards = _make_cards(['R001', 'R002', 'R003', 'R004', 'R005',
-                         'R006', 'R007', 'R008', 'R009', 'R010'])
-    with patch('apps.recommendation.views.discovery.engine.compute_user_taste_vector',
-               return_value=_FAKE_TASTE_VEC), \
-         patch('apps.recommendation.views.discovery.engine.taste_ranked_page') as mocked:
-        mocked.return_value = cards
-        resp = auth_client.get('/api/v1/recommendations/board-surprise/')
-        payload = resp.json()
-
-    assert resp.status_code == 200
-    assert 'Curated' in payload['title']
-    assert len(payload['cards']) == 10
-    blocked_ids = {'L001', 'L002', 'D001'}
-    assert blocked_ids.isdisjoint(card['canonical_bld_id'] for card in payload['cards'])
-
-
-@pytest.mark.django_db
-def test_surprise_unauthenticated_returns_401(api_client):
-    assert api_client.get('/api/v1/recommendations/board-surprise/').status_code == 401
 
 
 # ── FIX 3: buffer validation tests ───────────────────────────────────────────

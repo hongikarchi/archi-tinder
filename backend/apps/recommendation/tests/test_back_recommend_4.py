@@ -5,7 +5,6 @@ taste vector + exclude-set + cache eviction.
 Coverage:
   (1) Discovery-only profile → taste vector non-None  (cold→warm path)
   (2) exclude-set includes a liked_building_id in DiscoveryFeedView
-  (3) exclude-set includes a liked_building_id in BoardSurpriseView
 
 Discriminating setup for (1): profile has ZERO Project.liked_ids so the vector
 is non-None ONLY because of liked_building_ids — not a pre-existing Project path.
@@ -67,9 +66,6 @@ def test_zero_liked_building_ids_still_returns_none(user_profile):
 # (2) DiscoveryFeedView exclude-set includes liked_building_ids
 # ---------------------------------------------------------------------------
 
-_FAKE_TASTE_VEC = np.array([0.1] * 384, dtype=np.float64)
-
-
 def _make_cards(ids):
     return [{'canonical_bld_id': bid} for bid in ids]
 
@@ -125,7 +121,7 @@ def test_discovery_feed_cold_path_excludes_liked_building_ids(auth_client, user_
     """On the cold (Tier-1) path, a building present in liked_building_ids
     must NOT appear in the Discovery chunk returned to the client.
 
-    The v3.2 feed uses get_or_build_discovery_centroids (not get_or_build_taste).
+    The v3.2 feed uses get_or_build_discovery_centroids (not the taste vector).
     We mock build_discovery_chunk to return only the non-excluded cards,
     then verify the liked building id is absent from the response.
     """
@@ -152,31 +148,3 @@ def test_discovery_feed_cold_path_excludes_liked_building_ids(auth_client, user_
     assert 'bld_already_liked' not in returned_ids, (
         "Cold path must exclude liked_building_ids from returned cards."
     )
-
-
-# ---------------------------------------------------------------------------
-# (3) BoardSurpriseView exclude-set includes liked_building_ids
-# ---------------------------------------------------------------------------
-
-@pytest.mark.django_db
-def test_board_surprise_excludes_liked_building_ids(auth_client, user_profile):
-    """liked_building_ids must be in exclude_ids passed to taste_ranked_page
-    in BoardSurpriseView so they don't reappear in the Surprise board.
-    """
-    user_profile.liked_building_ids = ['bld_s001', 'bld_s002']
-    user_profile.save(update_fields=['liked_building_ids'])
-
-    cards = _make_cards([f'R{i:03d}' for i in range(10)])
-    with patch(
-        'apps.recommendation.views.discovery.engine.compute_user_taste_vector',
-        return_value=_FAKE_TASTE_VEC,
-    ), patch(
-        'apps.recommendation.views.discovery.engine.taste_ranked_page',
-    ) as mocked_trp:
-        mocked_trp.return_value = cards
-        resp = auth_client.get('/api/v1/recommendations/board-surprise/')
-
-    assert resp.status_code == 200
-    exclude_ids = list(mocked_trp.call_args.args[1])
-    assert 'bld_s001' in exclude_ids, "bld_s001 must be in exclude_ids for BoardSurpriseView"
-    assert 'bld_s002' in exclude_ids, "bld_s002 must be in exclude_ids for BoardSurpriseView"

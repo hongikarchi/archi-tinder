@@ -21,13 +21,3 @@ export const TYPE_CODES = [
 // (frontend/src/i18n/locales.js). AXIS_LABELS (Korean literals) is retired —
 // PentagonChart.jsx now maps AXIS_KEYS through useTranslation()'s t().
 export const AXIS_KEYS = ['workStyle', 'role', 'collaboration', 'approach', 'decisionSpeed']
-
-/** Derive a type code from a 5-element vector (each -1..+1). */
-export function vectorToTypeCode(vector) {
-  if (!vector || vector.length < 4) return null
-  const c = vector[0] > 0 ? 'C' : 'R'
-  const l = vector[1] > 0 ? 'L' : 'S'
-  const o = vector[2] > 0 ? 'O' : 'D'
-  const n = vector[3] > 0 ? 'N' : 'T'
-  return `${c}${l}${o}${n}`
-}

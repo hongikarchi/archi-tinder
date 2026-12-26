@@ -59,36 +59,6 @@
   outline-offset: 2px;
 }
 
-/* ---- Edit boards button ---- */
-
-.editBtn {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  background: transparent;
-  border: 1px solid var(--color-border);
-  border-radius: 10px;
-  cursor: pointer;
-  color: var(--color-text-2);
-  font-size: 13px;
-  font-weight: 600;
-  padding: 0 12px;
-  min-height: 44px;
-  font-family: inherit;
-  transition: border-color var(--motion-fast) var(--motion-ease),
-              color var(--motion-fast) var(--motion-ease);
-}
-
-.editBtn:hover {
-  border-color: var(--accent-1);
-  color: var(--accent-1);
-}
-
-.editBtn:focus-visible {
-  outline: 2px solid var(--accent-1);
-  outline-offset: 2px;
-}
-
 /* ---- Bulk action buttons (Public / Private) ---- */
 
 .bulkActionBtn {
@@ -264,7 +234,6 @@
 @media (prefers-reduced-motion: reduce) {
   .cancelBtn,
   .selectAllBtn,
-  .editBtn,
   .bulkActionBtn,
   .bulkDeleteBtn,
   .uploadBtn,
