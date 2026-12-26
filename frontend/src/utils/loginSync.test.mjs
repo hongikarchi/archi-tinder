@@ -1,7 +1,7 @@
 /** utils/loginSync.test.mjs — node --test src/utils/loginSync.test.mjs */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { seedLoginProjects, mergeSyncedProjects, reentryTargets } from './loginSync.ts'
+import { seedLoginProjects, mergeSyncedProjects, reentryTargets, toLocalProjects } from './loginSync.ts'
 
 const report = { persona_type: 'x' }
 const saved = { id: 's1', backendId: 's1', isTemp: false }
@@ -57,4 +57,18 @@ test('the board being worked on is not cleaned up after the sync', () => {
   const left = { id: 'b', isTemp: true }
   assert.deepEqual(reentryTargets([working, left, saved], 'a').abandoned, [left])
   assert.deepEqual(reentryTargets([working, left, saved]).abandoned, [working, left])
+})
+
+test('a server project becomes a local board with its liked cards', () => {
+  const card = { image_id: 'a' }
+  const [local] = toLocalProjects([{
+    project_id: 7, name: 'N', liked_ids: [{ id: 'a', intensity: 1 }, 'gone'], disliked_ids: ['b'], is_temp: true,
+  }], [card])
+  assert.equal(local.id, '7')
+  assert.equal(local.backendId, '7')
+  assert.equal(local.isTemp, true)
+  assert.equal(local.visibility, 'public')
+  assert.deepEqual(local.likedBuildings, [card])
+  assert.deepEqual(local.swipedIds, ['a', 'gone', 'b'])
+  assert.equal(local.sessionId, null)
 })

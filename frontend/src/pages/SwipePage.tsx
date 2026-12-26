@@ -235,7 +235,7 @@ function DismissConfirmPopup({ onConfirm, onCancel }) {
 export default function SwipePage({
   currentCard, cardResetToken = 0, progress, isCompleted, isLoading, isResultLoading = false,
   keepExploringChosen = false,
-  onSwipe, onViewResults, onExtendSession, // eslint-disable-line @typescript-eslint/no-unused-vars
+  onSwipe, onViewResults,
   onExitToNewProject, onExitToHome,
   nextCard = null,
   onLogout,

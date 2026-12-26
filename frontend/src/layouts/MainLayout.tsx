@@ -25,7 +25,6 @@ interface MainLayoutProps {
   // TODO(ts): tighten handler signatures once SwipePage is typed
   onSwipe?: (...args: any[]) => void
   onViewResults?: (...args: any[]) => void
-  onExtendSession?: (...args: any[]) => void
   onExitToNewProject?: (...args: any[]) => void
   onExitToHome?: (...args: any[]) => void
   nextCard?: unknown
@@ -36,7 +35,7 @@ export default function MainLayout({
   activeProject, activeProjectId,
   currentCard, cardResetToken, sessionProgress, isSessionCompleted, isSwipeLoading, isResultLoading,
   keepExploringChosen,
-  onSwipe, onViewResults, onExtendSession,
+  onSwipe, onViewResults,
   onExitToNewProject, onExitToHome,
   nextCard = null,
 }: MainLayoutProps) {
@@ -83,7 +82,6 @@ export default function MainLayout({
           projectName={activeProject?.projectName}
           onSwipe={onSwipe}
           onViewResults={onViewResults}
-          onExtendSession={onExtendSession}
           onExitToNewProject={onExitToNewProject}
           onExitToHome={onExitToHome}
           nextCard={nextCard}

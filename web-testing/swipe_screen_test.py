@@ -1,4 +1,4 @@
-"""Screen test that pins how the swipe session behaves today (frontend/src/App.tsx).
+"""Screen test that pins how the swipe session behaves today (frontend/src/hooks/useSwipeSession.ts).
 
 Builds the frontend, serves it with `vite preview` on its own port and drives it
 with Playwright. Every API and photo request is answered here with made-up data:

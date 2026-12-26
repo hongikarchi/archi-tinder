@@ -57,7 +57,7 @@ export function isTriggerCard(card) {
 
 // Helper: wipe all Discovery draft sessionStorage keys and return cleared defaults.
 // Called on tab re-entry (SPA remount) to force a fresh draft start.
-export function _clearDraftSessionStorage() {
+export function clearDiscoverySession() {
   sessionStorage.removeItem(DRAFT_ID_KEY)
   sessionStorage.removeItem(DRAFT_LIKES_KEY)
   sessionStorage.removeItem(DECK_CACHE_KEY)
