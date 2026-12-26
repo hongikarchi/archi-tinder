@@ -76,6 +76,9 @@
   outline-offset: 2px;
 }
 
+/* ID-login fields: base border lives here (not inline) so .input:focus wins. */
+.idInput { border: 1px solid var(--color-border-soft); }
+
 /* ── Paper-flat input — base flat surface + 3-state focus ring. ──────────── */
 .input {
   transition: border-color var(--motion-fast),

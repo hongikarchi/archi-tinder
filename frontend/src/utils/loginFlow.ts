@@ -5,6 +5,7 @@
  */
 
 import { ROLES } from '../constants/roles.ts'
+import { classifyApiError } from './apiError.ts'
 
 // SETTINGS-POLISH-1: re-exported from constants/roles.js (bundled fallback,
 // mirrors backend ONBOARDING_ROLE_CHOICES — 5 entries). Export name kept for
@@ -53,6 +54,28 @@ export function isGuestProfileReady(profile: { id?: unknown; displayName?: unkno
   // New shape: { id, role } — also accepts legacy { displayName, role } for tests
   const idOk = isIdFormatValid(profile.id) || isDisplayNameReady(profile.displayName)
   return idOk && isRoleReady(profile.role)
+}
+
+/**
+ * i18n key for a failed ID + password login. Only HTTP 400 means wrong ID or
+ * password; a throttle or a network failure must not read as one.
+ */
+export function idLoginErrorKey(err: any) {
+  if (err?.status === 400) return 'login.error.wrongIdPassword'
+  if (err?.status === 429) return 'login.error.tooManyTries'
+  const { kind } = classifyApiError(err)
+  if (kind === 'network' || kind === 'timeout') return 'login.error.network'
+  return 'login.error.idFailed'
+}
+
+/**
+ * After an ID login: ask to link Google when no provider is linked yet.
+ * A user still in onboarding is not interrupted.
+ */
+export function shouldPromptGoogleLink(user: any) {
+  return user?.onboarding_required !== true
+    && Array.isArray(user?.providers)
+    && user.providers.length === 0
 }
 
 /**

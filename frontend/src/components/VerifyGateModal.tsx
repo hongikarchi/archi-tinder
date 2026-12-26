@@ -7,6 +7,8 @@
  * → closes modal.
  *
  * Mounted globally in App.jsx. Listens for 'archithon:verify-required' event.
+ * Also opened after an ID + password login with no linked provider (reason
+ * 'old-id', dispatched by LoginPage).
  *
  * Verify flow: uses useGoogleEmailVerify (same as AccountScreen "구글로 이메일 인증").
  * To change the verify logic, edit src/hooks/useGoogleEmailVerify.js — NOT this file.
@@ -27,6 +29,13 @@ import { useTranslation } from '../i18n/index.ts'
 import GoogleVerifyButton from './GoogleVerifyButton.tsx'
 import Modal from './Modal.tsx'
 
+// Copy per gate reason; anything not listed is the board-limit gate.
+const DEFAULT_COPY = { title: 'auth.gateTitle', body: 'auth.gateBody', button: 'auth.gateVerifyBtn' }
+const REASON_COPY: Record<string, typeof DEFAULT_COPY> = {
+  messaging: { title: 'auth.gateMessagingTitle', body: 'auth.gateMessagingBody', button: 'auth.gateVerifyBtn' },
+  'old-id': { title: 'auth.gateOldIdTitle', body: 'auth.gateOldIdBody', button: 'auth.gateOldIdBtn' },
+}
+
 interface VerifyGateModalProps {
   onClose: () => void
   onPromoted: (freshUser: any, merged: boolean) => void // TODO(ts): user shape lives in App state
@@ -36,10 +45,8 @@ interface VerifyGateModalProps {
 export default function VerifyGateModal({ onClose, onPromoted, reason = null }: VerifyGateModalProps) {
   const googleConfigured = hasGoogleLogin(import.meta.env.VITE_GOOGLE_CLIENT_ID)
   const { t } = useTranslation()
-  // FULL-MESSAGING-1: guest hit a messaging write (reason 'messaging', set by
-  // api/messaging.js) — the board-limit copy would be wrong, so swap in
-  // messaging copy.
-  const isGuestGate = reason === 'messaging'
+  // The board-limit copy would be wrong for the other reasons.
+  const copy = REASON_COPY[reason ?? ''] ?? DEFAULT_COPY
 
   // useGoogleLogin is NOT called here — it lives inside GoogleVerifyButton,
   // which is only rendered when googleConfigured === true (inside GoogleOAuthProvider).
@@ -66,7 +73,7 @@ export default function VerifyGateModal({ onClose, onPromoted, reason = null }: 
     <Modal
       open
       onClose={onClose}
-      title={t(isGuestGate ? 'auth.gateMessagingTitle' : 'auth.gateTitle')}
+      title={t(copy.title)}
       zIndex={10100}
       closeLabel={t('auth.gateCancelAria')}
     >
@@ -76,7 +83,7 @@ export default function VerifyGateModal({ onClose, onPromoted, reason = null }: 
         margin: '0 0 20px',
         lineHeight: 1.55,
       }}>
-        {t(isGuestGate ? 'auth.gateMessagingBody' : 'auth.gateBody')}
+        {t(copy.body)}
       </p>
 
       {error && (
@@ -87,6 +94,7 @@ export default function VerifyGateModal({ onClose, onPromoted, reason = null }: 
           lineHeight: 1.4,
         }}>
           {t(error.key, error.params)}
+          {reason === 'old-id' && error.key === 'auth.verifyAlreadyLinked' && ` ${t('auth.oldIdStillWorks')}`}
         </p>
       )}
 
@@ -99,7 +107,7 @@ export default function VerifyGateModal({ onClose, onPromoted, reason = null }: 
             onNonOAuthError={handleVerifyNonOAuthError}
             disabled={loading}
             loading={loading}
-            label={t('auth.gateVerifyBtn')}
+            label={t(copy.button)}
           />
         ) : (
           <p style={{
