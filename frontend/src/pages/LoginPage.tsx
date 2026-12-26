@@ -1,6 +1,8 @@
 /**
  * pages/LoginPage.jsx
  * Single-screen social login: Google (auth-code popup) or Kakao (redirect).
+ * Accounts made earlier with ID + password sign in through a quiet fallback
+ * form, then are asked to link Google (VerifyGateModal, reason 'old-id').
  * First-time users are sent to /onboarding by App.handleLogin
  * (user.onboarding_required) to pick their ID, affiliation and objective.
  *
@@ -8,16 +10,17 @@
  */
 
 import { useState } from 'react'
-import type { CSSProperties } from 'react'
+import type { CSSProperties, FormEvent } from 'react'
 import { useLocation } from 'react-router-dom'
 import styles from './LoginPage.module.css'
 import * as api from '../api/client.ts'
 import GoogleLoginButton from '../components/GoogleLoginButton.tsx'
 import KakaoLoginButton from '../components/KakaoLoginButton.tsx'
 import PageTopControls from '../components/PageTopControls.tsx'
-import { hasGoogleLogin } from '../utils/loginFlow.ts'
+import PasswordInput from '../components/PasswordInput.tsx'
+import { hasGoogleLogin, idLoginErrorKey, shouldPromptGoogleLink } from '../utils/loginFlow.ts'
 import { useTranslation } from '../i18n/index.ts'
-import { paperFaceStyle, inkGhostStyle } from '../components/cardLanguage.ts'
+import { paperFaceStyle, inkGhostStyle, inkPrimaryStyle, paperInputStyle, baseLabelStyle } from '../components/cardLanguage.ts'
 
 export default function LoginPage({ onLogin }) {
   const { t } = useTranslation()
@@ -25,6 +28,10 @@ export default function LoginPage({ onLogin }) {
 
   const [loading, setLoading] = useState(null)
   const [error, setError]     = useState<{ key?: string; params?: Record<string, unknown>; text?: string } | null>(location.state?.error === 'kakao' ? { key: 'login.kakaoFailed' } : null)
+
+  const [showIdForm, setShowIdForm] = useState(false)
+  const [handle, setHandle]     = useState('')
+  const [password, setPassword] = useState('')
 
   const googleConfigured = hasGoogleLogin(import.meta.env.VITE_GOOGLE_CLIENT_ID)
   const isBusy           = loading !== null
@@ -59,6 +66,32 @@ export default function LoginPage({ onLogin }) {
       setError({ key: 'login.error.loginStart' })
     }
     setLoading(null)
+  }
+
+  // Inside the ID form while it is open: below the card it would be off a small screen.
+  const errorLine = (
+    <p role="alert" style={showIdForm ? { ...errorStyle, minHeight: 0 } : errorStyle}>
+      {errorText || ''}
+    </p>
+  )
+
+  async function handleIdSubmit(e: FormEvent) {
+    e.preventDefault()
+    setLoading('id')
+    setError(null)
+    try {
+      const user = await api.login(handle.trim(), password)
+      onLogin(user)
+      // onLogin has set the user and navigated by now (both before its first
+      // await), so the globally mounted gate modal can show.
+      if (googleConfigured && shouldPromptGoogleLink(user)) {
+        window.dispatchEvent(new CustomEvent('archithon:verify-required', { detail: { reason: 'old-id' } }))
+      }
+    } catch (err) {
+      setError({ key: idLoginErrorKey(err) })
+    } finally {
+      setLoading(null)
+    }
   }
 
   async function handleDevClick() {
@@ -100,6 +133,53 @@ export default function LoginPage({ onLogin }) {
             <KakaoLoginButton disabled={isBusy} />
           </div>
 
+          <button
+            type="button"
+            className={styles.btn}
+            onClick={() => setShowIdForm(v => !v)}
+            disabled={isBusy}
+            aria-expanded={showIdForm}
+            style={idToggleStyle(isBusy)}
+          >
+            {t('login.idToggle')}
+          </button>
+
+          {showIdForm && (
+            <form onSubmit={handleIdSubmit} style={buttonColStyle}>
+              <label style={fieldStyle}>
+                <span style={baseLabelStyle}>{t('login.idLabel')}</span>
+                <input
+                  type="text"
+                  value={handle}
+                  onChange={e => setHandle(e.target.value)}
+                  autoComplete="username"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  required
+                  disabled={isBusy}
+                  className={`${styles.input} ${styles.idInput}`}
+                  style={inputStyle}
+                />
+              </label>
+              <label style={fieldStyle}>
+                <span style={baseLabelStyle}>{t('login.passwordLabel')}</span>
+                <PasswordInput
+                  value={password}
+                  onChange={e => setPassword(e.target.value)}
+                  autoComplete="current-password"
+                  required
+                  disabled={isBusy}
+                  className={`${styles.input} ${styles.idInput}`}
+                  style={inputStyle}
+                />
+              </label>
+              {errorLine}
+              <button type="submit" className={styles.btn} disabled={isBusy} style={inkPrimaryStyle(isBusy)}>
+                {t('login.idSubmit')}
+              </button>
+            </form>
+          )}
+
           {import.meta.env.DEV && (
             <button
               type="button"
@@ -113,16 +193,16 @@ export default function LoginPage({ onLogin }) {
           )}
         </section>
 
-        <p role="alert" style={errorStyle}>
-          {errorText || ''}
-        </p>
+        {!showIdForm && errorLine}
       </main>
     </div>
   )
 }
 
 const pageStyle: CSSProperties = {
-  minHeight: '100vh',
+  // body is overflow:hidden, so the page scrolls itself once the ID form is open.
+  height: 'var(--page-height)',
+  overflowY: 'auto',
   display: 'grid',
   placeItems: 'center',
   padding: '64px 16px 16px',
@@ -168,6 +248,25 @@ const buttonColStyle: CSSProperties = {
   display: 'flex',
   flexDirection: 'column',
   gap: 10,
+}
+
+const idToggleStyle = (disabled: boolean): CSSProperties => ({
+  ...inkGhostStyle(disabled),
+  minHeight: 44,
+  fontSize: 'var(--fs-body)',
+})
+
+const fieldStyle: CSSProperties = {
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 6,
+}
+
+const inputStyle: CSSProperties = {
+  ...paperInputStyle,
+  border: undefined, // .idInput owns it, so the focus border-color can apply
+  borderRadius: 'var(--radius-md)',
+  fontSize: 'var(--fs-emphasis)', // 16px: iOS zooms into smaller fields
 }
 
 const errorStyle: CSSProperties = {
