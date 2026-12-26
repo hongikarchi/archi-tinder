@@ -27,7 +27,7 @@ import { preloadPhoto } from '../utils/preloadPhoto.ts'
 import { createDraftFeedbackQueue } from '../utils/draftFeedbackQueue.ts'
 import {
   DECK_CACHE_KEY, DRAFT_ID_KEY, DRAFT_LIKES_KEY, CONTINUE_AFTER_TRIGGER_KEY, TRIGGER_CARD_ID,
-  waitForCardImage, loadDeckCache, loadSeenIds, saveSeenIds, getCardId, isTriggerCard, _clearDraftSessionStorage,
+  waitForCardImage, loadDeckCache, loadSeenIds, saveSeenIds, getCardId, isTriggerCard, clearDiscoverySession,
 } from '../utils/discoveryDeck.ts'
 
 // Module-level flag: false on full page reload (module not yet loaded), true after
@@ -143,7 +143,7 @@ export default function DiscoveryPage({ showToast, onLogout }) {
     // If re-entry: wipe sessionStorage immediately (before useState initialisers
     // further down read from it) so they all start with clean slate.
     if (isReentryMountRef.current) {
-      _clearDraftSessionStorage()
+      clearDiscoverySession()
     }
   }
   const isReentryMount = isReentryMountRef.current

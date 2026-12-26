@@ -37,7 +37,7 @@ never silently under-test.
   recommendation/swipe path: anything under `backend/apps/recommendation/`, the
   `RECOMMENDATION` dict in `backend/config/settings.py`, session-lifecycle code, or
   the frontend swipe surface (`SwipePage.tsx`, `TasteStartPage.tsx`, swipe/session
-  logic in `App.tsx`).
+  logic in `App.tsx` / `useSwipeSession.ts` / `useSessionReport.ts`).
 - **FEATURE-SCOPED** — preflight + the caller's feature checklist + a light
   regression smoke, for changes off the swipe path (profiles, theme/font, boards,
   social, accounts, settings UI). The full 3-persona machinery costs ~20+ min and
