@@ -14,34 +14,14 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.pagination import paginate_queryset
+
 from .models import Notification
 from .serializers import NotificationSerializer
 
 _PAGE_SIZE_DEFAULT = 20
 _PAGE_SIZE_MAX = 50
 _MARK_READ_IDS_MAX = 500
-
-
-def _paginate_queryset(qs, request):
-    """Minimal inline pagination: page (1-indexed), page_size (default 20, cap 50).
-
-    Mirrors apps.social.views._paginate_queryset (getProjectReactors pattern).
-    Returns (items, meta_dict).
-    """
-    try:
-        page = max(1, int(request.query_params.get('page', 1)))
-    except (ValueError, TypeError):
-        page = 1
-    try:
-        page_size = min(_PAGE_SIZE_MAX, max(1, int(request.query_params.get('page_size', _PAGE_SIZE_DEFAULT))))
-    except (ValueError, TypeError):
-        page_size = _PAGE_SIZE_DEFAULT
-
-    total = qs.count()
-    offset = (page - 1) * page_size
-    items = list(qs[offset: offset + page_size])
-    has_more = (offset + page_size) < total
-    return items, {'page': page, 'page_size': page_size, 'has_more': has_more, 'total': total}
 
 
 def _requester_profile(request):
@@ -71,7 +51,9 @@ class NotificationListView(APIView):
             .select_related('actor__user')
             .order_by('-created_at')
         )
-        items, meta = _paginate_queryset(qs, request)
+        items, meta = paginate_queryset(
+            qs, request, default_size=_PAGE_SIZE_DEFAULT, max_size=_PAGE_SIZE_MAX,
+        )
         return Response({
             'results': NotificationSerializer(items, many=True).data,
             **meta,
