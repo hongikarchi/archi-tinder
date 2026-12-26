@@ -179,3 +179,24 @@ gate, static review runs via the `code-review` agent (inside the `feature`
 workflow) and pre-push verification via this `app-test` agent. (Claude Code
 skills are invocable as `/<skill-name>`, e.g. `/orchestrate`; `app-test` is an
 agent, not a skill.)
+
+## Swipe screen test (`swipe_screen_test.py`)
+
+Pins how the swipe session in `frontend/src/App.tsx` behaves today: what is on
+screen and the exact ordered list of API calls with their bodies. It builds the
+frontend into a temp folder, serves it on port 5199 (`SWIPE_TEST_PORT` to
+change) and answers every API and photo request itself, so it needs no backend,
+database, account or `.env` value. Unknown hosts and unmocked API paths fail it.
+
+```bash
+# once: npm ci in frontend/
+uv run --no-project --with playwright==1.61.0 python web-testing/swipe_screen_test.py
+# only some scenarios (name prefixes)
+uv run --no-project --with playwright==1.61.0 python web-testing/swipe_screen_test.py 6 8a
+```
+
+Use the `playwright` version whose Chromium is already installed
+(`python -m playwright install chromium` if none is). `SWIPE_TEST_TRACE=1`
+prints tracebacks. Several scenarios pin behaviour that looks like a bug (their
+comments say "today"); when one is fixed on purpose, update its scenario in the
+same change.
