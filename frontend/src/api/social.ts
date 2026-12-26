@@ -53,10 +53,6 @@ export async function unfollowUser(userId: number | string): Promise<null> {
   return await withFollowStatusWrite(userId, () => verifyGatedWrite('DELETE', path))
 }
 
-export async function getProjectReactors(projectId, { page = 1, pageSize = 50 } = {}) {
-  return await callApi('GET', `/projects/${projectId}/reactors/?page=${page}&page_size=${pageSize}`)
-}
-
 export async function reactToProject(projectId) {
   return await callApi('POST', `/projects/${projectId}/react/`)
 }

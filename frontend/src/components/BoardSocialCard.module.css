@@ -2,7 +2,7 @@
    Collapsed box (aspect/radius/border/shadow) arrives INLINE from
    photoCardShellStyle; the expanded state drops that inline style and is
    styled here. Glass values (rgba black/white) are the fixed on-image values
-   already used by BoardCover / CoverIconButton / the old people-card heart.
+   already used by BoardCover / the old people-card heart.
 
    Off-scale values (intentional, scoped to this file):
    - scrollbar B (approved mock persona-report-final ③): 10px wide, 2px

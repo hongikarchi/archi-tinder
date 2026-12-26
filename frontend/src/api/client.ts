@@ -14,7 +14,7 @@ export { startSession, getSessionState, recordSwipe, getResult } from './session
 export { listProjects, getProject, updateProject, deleteProject, getBuildings, getBoardBuildings, generateReport, generateReportImage, getProjectRecommendations, createProject, VerifyRequiredError } from './projects.ts'
 export { fetchDiscoveryFeed, discoveryFeedback, promoteToTaste } from './discovery.ts'
 export { getUserProfile, updateMyProfile } from './profiles.ts'
-export { getProjectReactors, reactToProject, unreactToProject, getLikedBoards, followUser, unfollowUser, getFollowStatus } from './social.ts'
+export { reactToProject, unreactToProject, getLikedBoards, followUser, unfollowUser, getFollowStatus } from './social.ts'
 export { listContests, getContest, addContestInterest, removeContestInterest } from './contests.ts'
 export { getRecommendedArchitects, getArchitectProfile, getUserSavedStudios } from './architects.ts'
 export { listNotifications, getUnreadCount, markRead } from './notifications.ts'

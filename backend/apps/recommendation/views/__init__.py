@@ -40,7 +40,6 @@ from .discovery import (
     DiscoveryFeedView,
     DiscoveryFeedbackView,
     DiscoveryPromoteView,
-    BoardSurpriseView,
 )
 from .reports import (
     ProjectReportGenerateView,
@@ -86,7 +85,6 @@ __all__ = [
     'DiscoveryFeedView',
     'DiscoveryFeedbackView',
     'DiscoveryPromoteView',
-    'BoardSurpriseView',
     'ProjectReportGenerateView',
     'ProjectReportImageView',
     'ProjectReportImageFetchView',

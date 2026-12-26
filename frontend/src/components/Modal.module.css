@@ -75,8 +75,8 @@
   .panel:not(.centered) {
     max-width: 100%;
     border-radius: var(--radius-xl) var(--radius-xl) 0 0;
-    /* --modal-max-h / --modal-kb-inset come from useVisualViewportSheetStyle
-       (mobile keyboard); both default to the previous values when unset. */
+    /* A caller may set --modal-max-h / --modal-kb-inset through panelStyle;
+       both fall back to the values below when unset. */
     max-height: var(--modal-max-h, 85vh);
     margin-bottom: var(--modal-kb-inset, 0px);
     padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px));

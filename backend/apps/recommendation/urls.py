@@ -6,7 +6,7 @@ from .views import (
     DiverseRandomView, BuildingBatchView,
     ProjectReportGenerateView, ProjectReportImageView,
     ProjectReportImageFetchView,
-    ImageLoadTelemetryView, BoardSurpriseView,
+    ImageLoadTelemetryView,
     RecommendedArchitectsView, ArchitectDetailView, ArchitectFollowView,
     InspectBuildingsListView, InspectBuildingDetailView, InspectSearchView,
     TasteRecognizeView, TasteCardsView,
@@ -34,8 +34,6 @@ urlpatterns = [
     path('discovery/promote-to-taste/',                  DiscoveryPromoteView.as_view()),
     path('images/diverse-random/',                       DiverseRandomView.as_view()),
     path('images/batch/',                                BuildingBatchView.as_view()),
-    # Surprise board
-    path('recommendations/board-surprise/',              BoardSurpriseView.as_view()),
     # Telemetry
     path('telemetry/image-load/',                        ImageLoadTelemetryView.as_view(), name='telemetry_image_load'),
     # Architect recommendation

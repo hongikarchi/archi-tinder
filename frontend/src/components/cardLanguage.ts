@@ -21,7 +21,6 @@ export const MONO = "'ui-monospace', 'SFMono-Regular', Menlo, monospace"
 export const LS_WORDMARK = '0.18em'
 export const LS_TIGHT    = '-0.01em'
 export const LS_CAPS     = '0.06em'
-export const CARD_GAP    = 8
 
 // ── Ink role map (theme-adaptive) ───────────────────────────────────────────
 export const INK = {
@@ -70,16 +69,6 @@ export const wordmarkStyle: CSSProperties = {
   textTransform: 'uppercase',
 }
 
-// LOGIN-REWORK-1: login page renders the wordmark as the brand/logo — bigger
-// + bolder than the shared skeleton wordmark. Login-scoped so CardSkeleton
-// (Discovery/Swipe loading) keeps the original 12px/500 wordmark.
-export const loginWordmarkStyle: CSSProperties = {
-  ...wordmarkStyle,
-  fontSize: 24,
-  fontWeight: 700,
-  letterSpacing: '0.14em',
-}
-
 // LOGIN-REWORK-1: base-font label style — for eyebrow/question/instructional
 // text that must NOT sit on MONO (DESIGN.md §2.5a). MONO is reserved for
 // intentional business-card meta accents (@id row, JOINED/stamp) only.
@@ -94,43 +83,6 @@ export const baseLabelStyle: CSSProperties = {
   margin: 0,
 }
 
-export const cardNameStyle: CSSProperties = {
-  fontFamily: 'var(--font-family)',
-  fontSize: 26,
-  fontWeight: 700,
-  letterSpacing: LS_TIGHT,
-  color: INK.strong,
-  lineHeight: 1.05,
-  textTransform: 'uppercase',
-  margin: 0,
-}
-
-export const cardRoleStyle: CSSProperties = {
-  fontFamily: 'var(--font-family)',
-  fontSize: 13,
-  fontWeight: 700,
-  color: INK.strong,
-  lineHeight: 1.4,
-  margin: 0,
-}
-
-export const cardMetaStyle: CSSProperties = {
-  fontFamily: 'var(--font-family)',
-  fontSize: 13,
-  fontWeight: 400,
-  color: INK.muted,
-  lineHeight: 1.4,
-  margin: 0,
-}
-
-export const monoRowStyle: CSSProperties = {
-  fontFamily: MONO,
-  fontSize: 12,
-  fontWeight: 600,
-  color: INK.mid,
-  lineHeight: 1.3,
-}
-
 export const monoLabelStyle: CSSProperties = {
   fontFamily: MONO,
   fontSize: 'var(--fs-caption)',
@@ -139,18 +91,6 @@ export const monoLabelStyle: CSSProperties = {
   letterSpacing: LS_CAPS,
   color: INK.muted,
   lineHeight: 1.3,
-  margin: 0,
-}
-
-// LOGIN-REWORK-1: fine print is informational (consent/policy text the user
-// reads to understand what they're agreeing to) — base font per DESIGN.md
-// §2.5a, not MONO. Hierarchy vs. body text comes from size/color only.
-export const finePrintStyle: CSSProperties = {
-  fontFamily: 'var(--font-family)',
-  fontSize: 'var(--fs-caption)',
-  fontWeight: 400,
-  color: INK.dim,
-  lineHeight: 1.55,
   margin: 0,
 }
 
@@ -166,25 +106,6 @@ export function inkPrimaryStyle(disabled?: boolean): CSSProperties {
     borderRadius: 'var(--radius-md)',
     background: INK.strong,
     color: 'var(--color-bg)',
-    fontSize: 14,
-    fontWeight: 600,
-    fontFamily: 'inherit',
-    cursor: disabled ? 'default' : 'pointer',
-    opacity: disabled ? 0.55 : 1,
-  }
-}
-
-export function inkSecondaryStyle(disabled?: boolean): CSSProperties {
-  return {
-    display: 'inline-flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    minHeight: 46,
-    padding: '14px 16px',
-    borderRadius: 'var(--radius-md)',
-    border: `1px solid ${INK.strong}`,
-    background: 'transparent',
-    color: INK.strong,
     fontSize: 14,
     fontWeight: 600,
     fontFamily: 'inherit',

@@ -44,8 +44,8 @@ import styles from './Modal.module.css'
  *    height and the caller scrolls inside it) for chat-style sheets whose
  *    composer must stay pinned at the bottom.
  *  - `panelStyle` — extra inline style on the panel; used to pass the
- *    `--modal-max-h` / `--modal-kb-inset` custom properties from
- *    `useVisualViewportSheetStyle` so a mobile sheet clears the keyboard.
+ *    `--modal-max-h` / `--modal-kb-inset` custom properties that size the
+ *    mobile bottom sheet.
  *  - `portal`     — render backdrop+panel into `document.body` via
  *    `createPortal`. Needed when the caller sits inside a stacking context
  *    (e.g. a `position:relative; z-index:1` page container) that would trap the

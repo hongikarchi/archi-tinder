@@ -13,20 +13,6 @@ import type { CSSProperties } from 'react'
  * Values are ResultCard's originals, unchanged.
  */
 
-/** Grid the tiles sit in. Columns are responsive — see the note below. */
-export const PHOTO_GRID_GAP = 8
-export const PHOTO_GRID_PADDING = '0 12px 18px'
-
-/**
- * ResultsPage pins its grid at `repeat(4, 1fr)` with no breakpoints, which on a
- * 390px phone yields 86px-wide tiles. That is fine for a pure photo tile, but
- * /people's tile carries a caption and a heart control, which need room to stay
- * legible — so the people feed steps its column count down on narrow screens
- * (4 / 3 / 2) via PeopleDiscoveryPage.module.css rather than reusing this
- * fixed value.
- */
-export const PHOTO_GRID_COLUMNS_FIXED = 'repeat(4, 1fr)'
-
 /** The tile surface: footprint, radius, border, shadow. */
 export const photoCardShellStyle: CSSProperties = {
   position: 'relative',
@@ -77,12 +63,4 @@ export const photoCardTitleStyle: CSSProperties = {
   WebkitLineClamp: 1,
   WebkitBoxOrient: 'vertical',
   overflow: 'hidden',
-}
-
-/** Caption subtitle (architect / handle). */
-export const photoCardSubtitleStyle: CSSProperties = {
-  color: 'rgba(255,255,255,0.68)',
-  fontSize: 'var(--fs-caption)',
-  fontStyle: 'italic',
-  margin: '0 0 6px',
 }

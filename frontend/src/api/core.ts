@@ -31,7 +31,6 @@ function _recordCall(entry: ApiCallRecord) {
   if (_callHistory.length > _CALL_HISTORY_SIZE) _callHistory.shift()
 }
 export function getLastCall() { return _callHistory[_callHistory.length - 1] || null }
-export function getCallHistory() { return _callHistory.slice() }
 
 // -- JWT token storage -----------------------------------------------------
 
