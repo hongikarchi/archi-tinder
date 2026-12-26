@@ -14,8 +14,7 @@
 
 import { useCallback, useState, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
-import ReactCrop from 'react-image-crop'
-import 'react-image-crop/dist/ReactCrop.css'
+import ImageEditModal from './uploadWork/ImageEditModal.tsx'
 import { presignFiles, uploadToR2, finalizeWork } from '../api/works.ts'
 import { useTranslation } from '../i18n/index.ts'
 import PageLogoHeader from '../components/PageLogoHeader.tsx'
@@ -24,7 +23,8 @@ import PageBackButton from '../components/PageBackButton.tsx'
 import PageTitle from '../components/PageTitle.tsx'
 import Modal from '../components/Modal.tsx'
 import s from './UploadWorkPage.module.css'
-import { convertToWebP, drawRotatedCanvas, canvasToBlob, applyEditToBlob } from '../utils/workImage.ts'
+import { convertToWebP } from '../utils/workImage.ts'
+import { useImageEditor } from './uploadWork/useImageEditor.ts'
 
 // Matches backend MAX_WORK_IMAGES — presign/finalize reject >10 images with a 400.
 const MAX_WORK_IMAGES = 10
@@ -86,10 +86,8 @@ export default function UploadWorkPage({ onLogout }) {
   const [progress, setProgress] = useState(0)
   const [errorMsg, setErrorMsg] = useState('')
 
-  // Edit modal state
-  const [editTarget, setEditTarget] = useState(null) // { id, previewUrl }
-  const [crop, setCrop] = useState(undefined)
-  const [rotation, setRotation] = useState(0)
+  const { editTarget, crop, setCrop, openEdit, closeEdit, rotateBy, applyEdit } =
+    useImageEditor({ files, setFiles, setUploadState, setErrorMsg, t })
 
   /* ── File selection / drop ────────────────────────────────────────────── */
 
@@ -196,107 +194,6 @@ export default function UploadWorkPage({ onLogout }) {
       }
       return next
     })
-  }
-
-  /* ── Edit modal ──────────────────────────────────────────────────────── */
-  // Crop always operates on an already-rotated preview (see applyEditToBlob
-  // doc comment) — rotate regenerates editTarget.previewUrl from the
-  // untouched originalBlob (never from a previously-rotated blob, so repeated
-  // rotations don't degrade quality) and resets crop, since the old crop rect
-  // no longer lines up with the newly-rotated image.
-  const rotateSeqRef = useRef(0)
-  // Tracks the rotation actually reflected in editTarget.previewUrl right
-  // now — NOT necessarily the latest `rotation` state, since a rotate can be
-  // in flight or can fail. rotateBy's catch reverts to this (not to the
-  // rotation-before-this-call) so it can never revert to a value the preview
-  // never actually showed (e.g. a discarded stale request followed by a
-  // failing one).
-  const displayedRotationRef = useRef(0)
-
-  function openEdit(fileItem) {
-    // Invalidate any in-flight rotate regeneration from a previous modal session
-    rotateSeqRef.current++
-    const previewUrl = URL.createObjectURL(fileItem.originalBlob)
-    setEditTarget({ id: fileItem.id, previewUrl })
-    setCrop(undefined)
-    setRotation(0)
-    displayedRotationRef.current = 0
-  }
-
-  function closeEdit() {
-    // Invalidate any in-flight rotate regeneration so it can't land on a
-    // reopened modal for a different file
-    rotateSeqRef.current++
-    setEditTarget(prev => {
-      if (prev?.previewUrl) {
-        URL.revokeObjectURL(prev.previewUrl)
-      }
-      return null
-    })
-    setCrop(undefined)
-    setRotation(0)
-  }
-
-  async function rotateBy(delta) {
-    if (!editTarget) return
-    const fileItem = files.find(fi => fi.id === editTarget.id)
-    if (!fileItem) return
-
-    const nextRotation = (rotation + delta + 360) % 360
-    setRotation(nextRotation)
-    setCrop(undefined)
-
-    const mySeq = ++rotateSeqRef.current
-    try {
-      // rotation 0 needs no re-encode — just point back at the original
-      const nextPreviewUrl = nextRotation === 0
-        ? URL.createObjectURL(fileItem.originalBlob)
-        : URL.createObjectURL(await canvasToBlob(await drawRotatedCanvas(fileItem.originalBlob, nextRotation)))
-
-      // Discard stale results if the user rotated again (or closed/reopened
-      // the modal) before this resolved
-      if (rotateSeqRef.current !== mySeq) {
-        URL.revokeObjectURL(nextPreviewUrl)
-        return
-      }
-      setEditTarget(prev => {
-        if (!prev) {
-          URL.revokeObjectURL(nextPreviewUrl)
-          return prev
-        }
-        URL.revokeObjectURL(prev.previewUrl)
-        return { ...prev, previewUrl: nextPreviewUrl }
-      })
-      displayedRotationRef.current = nextRotation
-    } catch (err) {
-      if (rotateSeqRef.current !== mySeq) return
-      // Regeneration failed — revert to whatever rotation the preview is
-      // actually still showing (not necessarily the rotation right before
-      // this call, which may itself have been a discarded stale request)
-      setRotation(displayedRotationRef.current)
-      setErrorMsg(t('uploadWork.error.conversionFailed', { detail: err.message }))
-    }
-  }
-
-  async function applyEdit() {
-    if (!editTarget) return
-    const fileItem = files.find(fi => fi.id === editTarget.id)
-    if (!fileItem) { closeEdit(); return }
-
-    setUploadState('converting')
-    try {
-      const { blob, previewUrl } = await applyEditToBlob(fileItem.originalBlob, crop, rotation)
-      setFiles(prev => prev.map(fi => {
-        if (fi.id !== editTarget.id) return fi
-        URL.revokeObjectURL(fi.preview)
-        return { ...fi, currentBlob: blob, preview: previewUrl }
-      }))
-      setUploadState('idle')
-    } catch (err) {
-      setUploadState('idle')
-      setErrorMsg(t('uploadWork.error.conversionFailed', { detail: err.message }))
-    }
-    closeEdit()
   }
 
   /* ── Form field change ───────────────────────────────────────────────── */
@@ -716,77 +613,17 @@ export default function UploadWorkPage({ onLogout }) {
 
       {/* ── Edit modal ────────────────────────────────────────────────────── */}
       {editTarget && (
-        <div className={s.editModal} role="dialog" aria-modal="true" aria-label={t('uploadWork.edit.title')}>
-          <div className={s.editModalCard}>
-            <div className={s.editModalHeader}>
-              <span className={s.editModalTitle}>{t('uploadWork.edit.title')}</span>
-            </div>
-
-            <div className={s.editCropArea}>
-              <ReactCrop
-                crop={crop}
-                onChange={(_pixelCrop, percentCrop) => setCrop(percentCrop)}
-                aspect={undefined}
-              >
-                <img
-                  src={editTarget.previewUrl}
-                  alt={t('uploadWork.edit.title')}
-                  style={{
-                    maxWidth: '100%',
-                    maxHeight: '55vh',
-                    display: 'block',
-                  }}
-                />
-              </ReactCrop>
-            </div>
-
-            <div className={s.editToolbar}>
-              <button
-                type="button"
-                className={s.editToolBtn}
-                onClick={() => rotateBy(-90)}
-                aria-label={t('uploadWork.edit.rotateLeft')}
-                disabled={uploadState === 'converting'}
-              >
-                ↺ {t('uploadWork.edit.rotateLeft')}
-              </button>
-              <button
-                type="button"
-                className={s.editToolBtn}
-                onClick={() => rotateBy(90)}
-                aria-label={t('uploadWork.edit.rotateRight')}
-                disabled={uploadState === 'converting'}
-              >
-                ↻ {t('uploadWork.edit.rotateRight')}
-              </button>
-            </div>
-
-            {/* Error message — the form-level one is covered by this modal (z-index 100) */}
-            {errorMsg && (
-              <div className={s.errorMsg} role="alert">
-                {errorMsg}
-              </div>
-            )}
-
-            <div className={s.editActions}>
-              <button
-                type="button"
-                className={s.editCancelBtn}
-                onClick={closeEdit}
-              >
-                {t('uploadWork.edit.cancel')}
-              </button>
-              <button
-                type="button"
-                className={s.editApplyBtn}
-                onClick={applyEdit}
-                disabled={uploadState === 'converting'}
-              >
-                {t('uploadWork.edit.apply')}
-              </button>
-            </div>
-          </div>
-        </div>
+        <ImageEditModal
+          editTarget={editTarget}
+          crop={crop}
+          setCrop={setCrop}
+          rotateBy={rotateBy}
+          closeEdit={closeEdit}
+          applyEdit={applyEdit}
+          uploadState={uploadState}
+          errorMsg={errorMsg}
+          t={t}
+        />
       )}
     </div>
   )
