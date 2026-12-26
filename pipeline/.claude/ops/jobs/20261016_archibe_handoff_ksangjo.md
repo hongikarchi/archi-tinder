@@ -6,7 +6,7 @@ recommendation algo) so the service algorithm can align with the current and vNe
 without dev/prod drift. Plus repo cleanup.
 
 ## Neon (project archi-tinder / holy-pond-45504245, Launch plan)
-- Branch `dev-ksangjo` (`br-dawn-violet-a10v9dg9`), endpoint `ep-weathered-base-a1xc6frq`,
+- Branch `dev-ksangjo` (`br-dawn-violet-a10v9dg9`), endpoint `<dev-ksangjo-endpoint>`,
   child of production, full data (archi_data, user_data, test_user_data), auto-delete off.
 - Role passwords rotated **on the branch only** (neondb_owner, make_web, make_web_app);
   verified: new pw works on dev, old pw rejected on dev, prod pw unchanged on prod.

@@ -7,17 +7,17 @@ following the cleanup).
 
 - `backend/.env` `BUILDINGS_DB_HOST` / `_USER` / `_PASSWORD` / `_NAME` updated to
   the production endpoint + new `make_web` role + `archi_data` DB.
-- `backend/.env` `DB_HOST` also updated — the old `ep-summer-king-a1xldgwi`
+- `backend/.env` `DB_HOST` also updated — the old `<old-dev-endpoint>`
   endpoint was the dropped `local-dev` branch, so `user_data` had to follow
-  to `ep-broad-hat-a1jaomn7` for local development to function.
+  to `<prod-endpoint>` for local development to function.
   **2026-05-25 follow-up (INFRA-ENV-1)**: pointing local `.env` at the
   production endpoint was a temporary measure — it caused local
   `manage.py runserver` to write straight into the prod `user_data` branch.
   Resolved by re-provisioning a persistent Neon child branch
   `local-dev-2` (`br-shy-thunder-a1p5glmo`, endpoint
-  `ep-holy-band-a1w0u5am`, no TTL) off `production`, then repointing
+  `<old-dev-endpoint>`, no TTL) off `production`, then repointing
   `backend/.env` `DB_HOST` and `BUILDINGS_DB_HOST` to the new dev
-  endpoint. Railway prod env vars (`ep-broad-hat-a1jaomn7`) untouched.
+  endpoint. Railway prod env vars (`<prod-endpoint>`) untouched.
 - `backend/.env.example` template refreshed (new role + DB name + comment).
 - Verified locally via psql + Django `manage.py check` + ORM smoke through
   `connections['buildings']`:
@@ -45,7 +45,7 @@ Final prod env values after the swap:
 - `BUILDINGS_DB_NAME=archi_data` (was `neondb`)
 - `BUILDINGS_DB_USER=make_web` (was `neondb_owner`)
 - `BUILDINGS_DB_PASSWORD` rotated
-- `BUILDINGS_DB_HOST=ep-broad-hat-a1jaomn7` (unchanged)
+- `BUILDINGS_DB_HOST=<prod-endpoint>` (unchanged)
 
 ## Answers to handoff `Open questions`
 
