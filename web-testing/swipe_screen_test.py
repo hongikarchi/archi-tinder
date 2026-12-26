@@ -429,6 +429,42 @@ def slow_path_waits_and_rebuilds_queue(w):
     w.expect([swipe_call("A", "BC"), swipe_call("D", "EF")])
 
 
+def one_card_buffer_keeps_the_new_card(w):
+    """A normal swipe with one card buffered: next_image becomes the next card."""
+    w.started(pf="B", pf2=None)
+    w.on("POST", SWIPES, swipe_reply("D", n=1), swipe_reply("E", n=2))
+    w.key()
+    w.wait_card("Tower B")
+    w.wait_decoded("D")
+    w.key()
+    w.wait_card("Tower D")
+    w.wait_calls("POST", SWIPES, 2)
+    w.expect([swipe_call("A", "B"), swipe_call("B", "D")])
+
+
+def gap_in_prefetch_is_closed(w):
+    """prefetch_image_2 without prefetch_image, from a start and from a swipe."""
+    w.started(pf=None, pf2="C")
+    w.wait_decoded("C")
+    w.hold_names.add("D")
+    w.on("POST", SWIPES, swipe_reply("D", n=1), swipe_reply("E", pf2="F", n=2),
+         swipe_reply("G", n=3))
+    w.key()
+    w.wait_card("Tower C")                      # A -> C
+    w.wait_calls("POST", SWIPES, 1)
+    w.wait("photo D requested", lambda: "D" in w.held_photos)
+    w.settle()
+    w.key()                                     # D not ready: slow path, queue from reply
+    w.wait_calls("POST", SWIPES, 2)             # saved while D was still loading
+    w.release_photo("D")
+    w.wait_card("Tower E")
+    w.wait_decoded("F")
+    w.key()
+    w.wait_card("Tower F")
+    w.wait_calls("POST", SWIPES, 3)
+    w.expect([swipe_call("A", "C"), swipe_call("C", "D"), swipe_call("E", "F")])
+
+
 def null_next_image_slow_path_asks_state(w):
     w.started(pf=None, pf2=None)
     w.on("POST", SWIPES, swipe_reply(None, n=1))
@@ -492,17 +528,17 @@ def action_card_left_keeps_exploring(w):
     w.expect([swipe_call("A", "C"), swipe_call("C", "D")])
 
 
-def action_card_left_strands_the_tail_card(w):
-    """Only the action card buffered: next_image lands in the second slot."""
+def action_card_left_shows_the_tail_card(w):
+    """Only the action card buffered: next_image fills the first empty slot."""
     w.started(pf=ACTION, pf2=None)
     w.on("POST", SWIPES, swipe_reply("D", n=1))
-    w.on("GET", STATE, session("F", "G", n=1))
     w.key()
     w.wait_card("ACTION")
     w.wait_decoded("D")
     w.key("left")
-    w.wait_card("Tower F")                      # not D, which is already loaded
-    w.expect([swipe_call("A", ""), ("GET", STATE, None)])
+    w.wait_card("Tower D")
+    w.settle()
+    w.expect([swipe_call("A", "")])
 
 
 def action_card_left_with_empty_queue_asks_state(w):
@@ -510,12 +546,13 @@ def action_card_left_with_empty_queue_asks_state(w):
     w.on("GET", STATE, session("F", "G", n=0))
     w.key("left")
     w.wait_card("Tower F")
+    w.page.get_by_role("button", name="Finish & View Report →").wait_for()
     w.expect([("GET", STATE, None)])
-    # Today the state response overrides "keep exploring": no results button.
-    assert w.page.get_by_role("button", name="Finish & View Report →").count() == 0
 
 
-NETWORK_MESSAGE = "네트워크 연결을 확인해주세요. 다시 시도합니다…"
+RETRYING = "Check your network connection. Retrying…"
+SWIPE_AGAIN = "Check your network connection, then swipe the card again."
+NOT_SAVED = "Your last swipe was not saved. Check your network connection."
 
 
 def network_error_one_resend_succeeds(w):
@@ -523,7 +560,7 @@ def network_error_one_resend_succeeds(w):
     w.on("POST", SWIPES, ABORT, swipe_reply("D", n=1))
     w.key()
     w.wait_card("Tower D")
-    assert not w.see(NETWORK_MESSAGE)
+    assert not w.see(RETRYING)
     w.expect([swipe_call("A", "")] * 2)
     assert w.times[1] - w.times[0] < 1.0, "the resend is immediate"
 
@@ -532,31 +569,50 @@ def network_error_slow_path_retries_once_then_stops(w):
     w.started(pf=None, pf2=None)
     w.on("POST", SWIPES, ABORT, ABORT, ABORT, ABORT)
     w.key()
-    w.wait("error message", lambda: w.see(NETWORK_MESSAGE))
+    w.wait("retry message", lambda: w.see(RETRYING))
+    w.wait_card("Tower A")                      # back while the retry waits
     w.wait_calls("POST", SWIPES, 4, timeout=6)
-    w.wait("loading over", lambda: not w.loading())
-    assert w.see(NETWORK_MESSAGE)
+    w.wait("give-up message", lambda: w.see(SWIPE_AGAIN))
+    assert not w.see(RETRYING) and not w.loading()
+    w.wait_card("Tower A")
     w.expect([swipe_call("A", "")] * 4)
     assert w.times[1] - w.times[0] < 1.0 and w.times[2] - w.times[1] >= 1.4, w.times
-    # Today: "Tower A" is still the current card but it stays off screen, and the
-    # arrow keys no longer act on it.
-    w.settle(1700)
-    assert w.top_title() == "Tower A" and not w.top_in_view(), "the failed card came back (behaviour changed)"
-    w.key()
-    w.key("left")
-    w.settle()
+    w.settle(1700)                              # no further retry
     w.expect([swipe_call("A", "")] * 4)
+    # A drag and then an arrow key act on the returned card.
+    w.on("POST", SWIPES, ABORT, ABORT, ABORT, ABORT, swipe_reply("D", n=1))
+    w.drag(-260)
+    w.wait_calls("POST", SWIPES, 8, timeout=6)
+    w.wait("give-up message again", lambda: w.see(SWIPE_AGAIN))
+    w.wait_card("Tower A")
+    w.key()
+    w.wait_card("Tower D")
+    w.expect([swipe_call("A", "")] * 4 + [swipe_call("A", "", "dislike")] * 4 + [swipe_call("A", "")])
 
 
 def network_error_slow_path_auto_retry_succeeds(w):
     w.started(pf=None, pf2=None)
     w.on("POST", SWIPES, ABORT, ABORT, swipe_reply("D", n=1))
     w.key()
-    w.wait("error message", lambda: w.see(NETWORK_MESSAGE))
+    w.wait("retry message", lambda: w.see(RETRYING))
+    w.wait_card("Tower A")
     w.wait_card("Tower D", timeout=6)
-    w.wait("message cleared", lambda: not w.see(NETWORK_MESSAGE))
+    w.wait("message cleared", lambda: not w.see(RETRYING))
     w.expect([swipe_call("A", "")] * 3)
     assert w.times[2] - w.times[1] >= 1.4
+
+
+def network_error_swipe_replaces_waiting_retry(w):
+    w.started(pf=None, pf2=None)
+    w.on("POST", SWIPES, ABORT, ABORT, ABORT, ABORT, swipe_reply("D", n=1))
+    w.key()
+    w.wait("retry message", lambda: w.see(RETRYING))
+    w.wait_card("Tower A")
+    w.key("left")                               # before the 1.5 s retry
+    w.wait_card("Tower D", timeout=6)
+    w.settle(1700)
+    # The first swipe's "like" is not sent again; the new one gets its own retry.
+    w.expect([swipe_call("A", "")] * 2 + [swipe_call("A", "", "dislike")] * 3)
 
 
 def network_error_fast_path_keeps_new_card(w):
@@ -564,7 +620,8 @@ def network_error_fast_path_keeps_new_card(w):
     w.on("POST", SWIPES, ABORT, ABORT, swipe_reply("E", n=1))
     w.key()
     w.wait_card("Tower B")
-    w.wait("error message", lambda: w.see(NETWORK_MESSAGE))
+    w.wait("not-saved message", lambda: w.see(NOT_SAVED))
+    assert not w.see(RETRYING)
     w.settle(1700)                              # no 1.5 s retry on this path
     assert w.top_title() == "Tower B"
     w.expect([swipe_call("A", "BC")] * 2)
@@ -574,6 +631,16 @@ def network_error_fast_path_keeps_new_card(w):
     w.expect([swipe_call("A", "BC")] * 2 + [swipe_call("B", "C")])
     # Only the second swipe is kept: the lost one is not recorded locally.
     w.wait("swiped ids [B] stored", lambda: w.stored_project()["swipedIds"] == [bld("B")])
+
+
+def http_500_slow_path_puts_the_card_back(w):
+    w.started(pf=None, pf2=None)
+    w.on("POST", SWIPES, Status(500, {"detail": "boom"}))
+    w.key()
+    w.wait("server message", lambda: w.see("Server error. Please try again shortly. (500)"))
+    w.wait_card("Tower A")
+    w.settle(1700)                              # no retry for a server error
+    w.expect([swipe_call("A", "")])
 
 
 def http_403_ends_the_session(w):
@@ -871,17 +938,21 @@ SCENARIOS = [
     ("1 taste start, first card, swipe body", taste_start_and_swipe_body),
     ("2 fast path: tail from next_image", fast_path_fills_tail_from_next_image),
     ("3 slow path: wait, rebuild queue", slow_path_waits_and_rebuilds_queue),
+    ("3b one card buffered: none skipped", one_card_buffer_keeps_the_new_card),
+    ("3c gap in prefetch is closed", gap_in_prefetch_is_closed),
     ("4a null next_image, slow path -> state", null_next_image_slow_path_asks_state),
     ("4b null next_image, fast path -> no state", null_next_image_fast_path_does_not_ask_state),
     ("5a action card right -> results", action_card_right_opens_results),
     ("5b action card left -> keep exploring", action_card_left_keeps_exploring),
     ("5c action card left, empty queue", action_card_left_with_empty_queue_asks_state),
-    ("5d action card left, only tail card", action_card_left_strands_the_tail_card),
+    ("5d action card left, only tail card", action_card_left_shows_the_tail_card),
     ("6a network: resend succeeds", network_error_one_resend_succeeds),
     ("6b network: slow path gives up", network_error_slow_path_retries_once_then_stops),
     ("6c network: slow path auto retry ok", network_error_slow_path_auto_retry_succeeds),
+    ("6f network: swipe replaces retry", network_error_swipe_replaces_waiting_retry),
     ("6d network: fast path keeps new card", network_error_fast_path_keeps_new_card),
     ("6e HTTP 403 -> logged out", http_403_ends_the_session),
+    ("6g HTTP 500 -> card back", http_500_slow_path_puts_the_card_back),
     ("7a completed session", completed_session),
     ("7b results URL while saving", finish_while_last_swipe_is_saving),
     ("7c Finish button while saving", finish_button_while_swipe_is_saving),

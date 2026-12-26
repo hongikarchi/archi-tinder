@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import * as api from '../api/client.ts'
+import { useTranslation } from '../i18n/index.ts'
 import { VerifyRequiredError } from '../api/projects.ts'
 import { preloadPhoto } from '../utils/preloadPhoto.ts'
 import { normalizeFilters, classifySwipeError, isActionCard } from '../utils/appHelpers.ts'
@@ -10,6 +11,7 @@ export function useSwipeSession({ userId, projects, setProjects, activeProjectId
     swipeSettlerRef, pendingLikeRef, awaitOtherSwipesSettled, setIsResultLoading,
     goToResults, ensureFreshReport,
   } = report
+  const { t } = useTranslation()
 
   const [currentCard, setCurrentCard] = useState(null)
   const [cardResetToken, setCardResetToken] = useState(0)
@@ -59,6 +61,7 @@ export function useSwipeSession({ userId, projects, setProjects, activeProjectId
   const swipeRestored = useRef(false)
   const swipeLock = useRef(false)
   const swipeRetryCount = useRef(0)
+  const swipeRetryTimer = useRef(null)
   const currentCardRef = useRef(null)
   const activeProjectIdRef = useRef(null)
 
@@ -95,6 +98,15 @@ export function useSwipeSession({ userId, projects, setProjects, activeProjectId
   // mode too; track it, or every swipe there would take the slow path.
   useEffect(() => { preloadImage(prefetchCard, { lookAhead: false }) }, [prefetchCard]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Fill the look-ahead slots from the first one: the server can send
+  // prefetch_image_2 without prefetch_image, and a card behind an empty slot is lost.
+  function setLookAhead(result) {
+    const cards = [result.prefetch_image, result.prefetch_image_2].filter(Boolean)
+    setPrefetchCard(cards[0] || null)
+    setPrefetchCard2(cards[1] || null)
+    return cards
+  }
+
   // Populate frontend card state from a session state or start response.
   // RESUME path only: restore keepExploringChosen from backend progress so a
   // page reload after passing the action card keeps the top button visible.
@@ -116,18 +128,7 @@ export function useSwipeSession({ userId, projects, setProjects, activeProjectId
       setIsSessionCompleted(false)
     }
     if (result.next_image?.image_url) preloadImage(result.next_image, { lookAhead: false })
-    if (result.prefetch_image) {
-      setPrefetchCard(result.prefetch_image)
-      preloadImage(result.prefetch_image)
-    } else {
-      setPrefetchCard(null)
-    }
-    if (result.prefetch_image_2) {
-      setPrefetchCard2(result.prefetch_image_2)
-      preloadImage(result.prefetch_image_2)
-    } else {
-      setPrefetchCard2(null)
-    }
+    setLookAhead(result).forEach(card => preloadImage(card))
     if (result.session_id) {
       setProjects(prev => prev.map(p => {
         if (p.id !== projectId) return p
@@ -213,6 +214,8 @@ export function useSwipeSession({ userId, projects, setProjects, activeProjectId
           try {
             const fresh = await api.getSessionState(project.sessionId)
             applySessionResponse(activeProjectId, fresh)
+            // applySessionResponse reads this from the server; the pass happened here.
+            setKeepExploringChosen(true)
           } catch { /* leave currentCard as-is, user can retry */ }
           finally { setIsSwipeLoading(false) }
         }
@@ -280,27 +283,29 @@ export function useSwipeSession({ userId, projects, setProjects, activeProjectId
     }
   }
 
-  function refillQueueTail(result) {
+  function refillQueueTail(result, savedPrefetch2) {
     // User is looking at savedPrefetch (already swapped to currentCard).
     // Queue was shifted: prefetch=savedPrefetch2, prefetch_2=null.
+    // The new card goes into the first empty slot.
     // Backend's result.next_image is the card that should come AFTER the
     // entire frontend buffer (backend's exposed_ids now includes [swiped,
     // savedPrefetch, savedPrefetch2, result.next_image]).
-    // Use result.next_image as the new prefetch_2 (tail-fill the queue).
+    // Use result.next_image to tail-fill the queue.
     // IGNORE result.prefetch_image and result.prefetch_image_2 on the
     // instant-swap path -- they describe the backend's view of rounds past
     // savedPrefetch, but the frontend only advances one step per swipe.
     // Using them would overwrite the frontend's authoritative queue and
     // cause drift (the root cause of "cards stop loading" and "same card
     // twice" bugs before this fix).
+    const setTail = savedPrefetch2 ? setPrefetchCard2 : setPrefetchCard
     if (result.next_image) {
-      setPrefetchCard2(result.next_image)
+      setTail(result.next_image)
       // Action cards have no image to preload; skip preloadImage for them.
       if (result.next_image.image_url && !isActionCard(result.next_image)) {
         preloadImage(result.next_image)
       }
     } else {
-      setPrefetchCard2(null)
+      setTail(null)
     }
   }
 
@@ -327,10 +332,7 @@ export function useSwipeSession({ userId, projects, setProjects, activeProjectId
         // user sees "No more buildings" after loading clears in finally).
       }
     }
-    setPrefetchCard(result.prefetch_image || null)
-    setPrefetchCard2(result.prefetch_image_2 || null)
-    preloadImage(result.prefetch_image)
-    preloadImage(result.prefetch_image_2)
+    setLookAhead(result).forEach(card => preloadImage(card))
   }
 
   function handleSwipeFailure(e, { action, canInstantSwap, swipedCard, savedPrefetch, savedPrefetch2 }) {
@@ -340,20 +342,24 @@ export function useSwipeSession({ userId, projects, setProjects, activeProjectId
       setCurrentCard(swipedCard)
       setPrefetchCard(savedPrefetch)
       setPrefetchCard2(savedPrefetch2)
+      // Same card as before, so only a remount brings it back after it flew off.
+      setCardResetToken(n => n + 1)
     }
-    const { kind, message } = classifySwipeError(e)
+    const { kind, status } = classifySwipeError(e)
     if (kind === 'auth') {
       // core.js already dispatches on 401 — only dispatch here for 403
       if (e?.status !== 401) {
         window.dispatchEvent(new Event('archithon:session-expired'))
       }
+      // No message: the app moves to the login screen.
     } else if (kind === 'network' && !canInstantSwap && swipeRetryCount.current < 1) {
       // Auto-retry once on network error, only when card was reverted (non-instant path)
       const retryCardId = swipedCard?.image_id
       const retryProjectId = activeProjectId
       swipeRetryCount.current += 1
-      if (message) setSwipeError(message)
-      setTimeout(() => {
+      setSwipeError(t('swipe.error.retrying'))
+      swipeRetryTimer.current = setTimeout(() => {
+        swipeRetryTimer.current = null
         // Only retry if user hasn't switched cards OR changed/ended the project
         const cardMatches = currentCardRef.current?.image_id === retryCardId
         const projectMatches = activeProjectIdRef.current === retryProjectId
@@ -366,7 +372,11 @@ export function useSwipeSession({ userId, projects, setProjects, activeProjectId
       }, 1500)
     } else {
       swipeRetryCount.current = 0
-      if (message) setSwipeError(message)
+      if (kind === 'network') {
+        setSwipeError(t(canInstantSwap ? 'swipe.error.notSaved' : 'swipe.error.swipeAgain'))
+      } else {
+        setSwipeError(t(`swipe.error.${kind}`, { status }))
+      }
     }
   }
 
@@ -404,6 +414,13 @@ export function useSwipeSession({ userId, projects, setProjects, activeProjectId
     if (!project?.sessionId) {
       swipeLock.current = false
       return
+    }
+
+    // A swipe made while the auto-retry waits replaces it (the card is back on screen).
+    if (swipeRetryTimer.current) {
+      clearTimeout(swipeRetryTimer.current)
+      swipeRetryTimer.current = null
+      swipeRetryCount.current = 0
     }
 
     const swipedCard = currentCard
@@ -481,7 +498,7 @@ export function useSwipeSession({ userId, projects, setProjects, activeProjectId
         await finishCompletedSession(action, project, result)
       } else {
         if (canInstantSwap) {
-          refillQueueTail(result)
+          refillQueueTail(result, savedPrefetch2)
         } else {
           await rebuildQueue(project, result)
         }

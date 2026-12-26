@@ -376,6 +376,13 @@ export const locales = {
         cancel: '취소',
       },
       emptyDeck: '더 볼 카드가 없어요 · 위에서 결과를 확인하세요',
+      error: {
+        retrying:   '네트워크 연결을 확인해주세요. 다시 시도할게요…',
+        swipeAgain: '네트워크 연결을 확인하고 카드를 다시 넘겨주세요.',
+        notSaved:   '마지막 스와이프가 저장되지 않았어요. 네트워크 연결을 확인해주세요.',
+        server:     '서버 오류예요. 잠시 후 다시 시도해주세요. ({status})',
+        client:     '잘못된 요청이에요. ({status})',
+      },
       detail: {
         tapForDetails: '탭해서 자세히 보기',
         imageUnavailable: '이미지를 불러올 수 없습니다',
@@ -1534,6 +1541,13 @@ export const locales = {
         cancel: 'Cancel',
       },
       emptyDeck: 'No more cards · check results above',
+      error: {
+        retrying:   'Check your network connection. Retrying…',
+        swipeAgain: 'Check your network connection, then swipe the card again.',
+        notSaved:   'Your last swipe was not saved. Check your network connection.',
+        server:     'Server error. Please try again shortly. ({status})',
+        client:     'Invalid request. ({status})',
+      },
       detail: {
         tapForDetails: 'tap for details',
         imageUnavailable: 'Image unavailable',
