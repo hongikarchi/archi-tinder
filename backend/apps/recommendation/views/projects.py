@@ -19,10 +19,8 @@ from ..serializers import (
     PublicProjectListSerializer,
 )
 from ..caches import (
-    evict_taste,
     get_or_build_projects_list,
     evict_projects_list,
-    evict_discovery_feed,
     evict_user_profile_detail,
     evict_project_detail,
     get_project_detail_cache_key,
@@ -292,9 +290,6 @@ class ProjectDetailView(APIView):
                             {'detail': 'verify_required', 'reason': 'board_limit_reached', 'limit': 3},
                             status=status.HTTP_403_FORBIDDEN,
                         )
-                if promoting:
-                    evict_taste(profile.id)
-                    evict_discovery_feed(profile.id)
 
             if remove_ids is not None:
                 remove_set = set(remove_ids)
@@ -315,8 +310,6 @@ class ProjectDetailView(APIView):
                     update_fields.append('final_report')
                 project.liked_ids = [item for item in project.liked_ids if _entry_id(item) not in remove_set]
                 project.save(update_fields=update_fields)
-                evict_taste(profile.id)
-                evict_discovery_feed(profile.id)
             if serializer is not None:
                 serializer.save()
 

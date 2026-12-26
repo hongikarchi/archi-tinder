@@ -145,6 +145,202 @@ class BuildingBatchView(APIView):
 
 # ── Swipe ─────────────────────────────────────────────────────────────────────
 
+def _sanitize_client_buffer_ids(request):
+    # Validate and sanitize client_buffer_ids: list of building_ids the frontend has
+    # prefetched in its visible queue (not yet swiped). Merging these into exposed_ids
+    # prevents the backend from re-selecting cards the user already has loaded,
+    # which eliminates frontend/backend queue drift ("card stuck" + "same card twice" bugs).
+    raw_buffer = request.data.get('client_buffer_ids') or []
+    if not isinstance(raw_buffer, list):
+        raw_buffer = []
+    client_buffer_ids = [
+        s for s in raw_buffer
+        if isinstance(s, str) and 0 < len(s) <= 20
+    ][:10]
+    return client_buffer_ids
+
+
+def _load_cards_async(session, next_bid, result):
+    """Async path: returns (next_card, prefetch_card, prefetch_card_2)."""
+    saved_pool_ids     = result['saved_pool_ids']
+    saved_exposed_ids  = result['saved_exposed_ids']
+    saved_like_vectors = result['saved_like_vectors']
+    saved_initial_batch = result['saved_initial_batch']
+    saved_current_round = result['saved_current_round']
+    saved_phase             = result['saved_phase']
+    saved_multimodal_floor  = result['saved_multimodal_floor']
+    saved_pool_embeddings   = result['saved_pool_embeddings']
+    saved_selector_ctx    = result.get('saved_selector_ctx')
+
+    # IMP-8 async path (PERF-PREFETCH-CHAIN): consume prior swipe's thread
+    # cache write BEFORE spawning this swipe's thread, then batch-fetch
+    # next + prefetch + prefetch_2 in a single get_buildings_by_ids RTT.
+    #
+    # Key algebra:
+    #   Prior swipe wrote: prefetch:{sid}:{prior_saved_current_round + 1}
+    #   prior_saved_current_round + 1 == current saved_current_round (both = N)
+    # So cache.get('prefetch:{sid}:{saved_current_round}') reads the prior write.
+    #
+    # cache.get before t.start() for readability; thread writes key N+1,
+    # consumer reads N — no race on the cache key.
+    #
+    # Note: exposed_ids_snap passed to the thread DOES include T's next_card
+    # (session.exposed_ids already had it added before line 703 snapshot).
+    # It does NOT include T+1's not-yet-selected next_card. So on the
+    # analyzing path, compute_mmr_next(round=N+2, exposed=exposed_at_T) may
+    # return the same card T+1's main thread independently picks as next_bid
+    # (via compute_mmr_next(round=N+1, exposed=exposed_at_T+1)). Cache hit
+    # would then put the same card in both next_image and prefetch_image.
+    # Fixed: dedupe guards below degrade such collisions to None (same as
+    # cache miss) before the batch fetch. Frontend never sees a duplicate.
+    cached = cache.get(f'prefetch:{session.session_id}:{saved_current_round}')
+    pf_id = cached.get('prefetch_card_id') if cached else None
+    pf2_id = cached.get('prefetch_card_2_id') if cached else None
+
+    # Dedupe against next_bid + against each other. On the analyzing path,
+    # compute_mmr_next can return the same card for T's lookahead (round=N+2,
+    # exposed_at_T) as T+1's main pick (round=N+1, exposed_at_T+1) when the
+    # inputs are similar (e.g., dislike streak keeps like_vectors stable).
+    # Frontend does NOT dedupe (App.jsx:521+536 non-instant-swap path), so
+    # duplicate-card-in-prefetch would surface as the user seeing the same
+    # building twice. Degrade dupes to None — same as a cache miss.
+    if pf_id == next_bid:
+        pf_id = None
+    if pf2_id and (pf2_id == next_bid or pf2_id == pf_id):
+        pf2_id = None
+
+    # Batch-fetch next + prefetch + prefetch_2 in a single DB RTT.
+    _async_ids = [bid for bid in [next_bid, pf_id, pf2_id] if bid]
+    _async_fetched = {
+        c['canonical_bld_id']: c
+        for c in engine.get_buildings_by_ids(_async_ids)
+    }
+    next_card = _async_fetched.get(next_bid)
+    prefetch_card = _async_fetched.get(pf_id) if pf_id else None
+    prefetch_card_2 = _async_fetched.get(pf2_id) if pf2_id else None
+
+    t = threading.Thread(
+        target=_async_prefetch_thread,
+        args=(
+            str(session.session_id),
+            saved_current_round + 1,     # cache_round key (writes prefetch:{sid}:{N+1})
+            saved_phase,
+            saved_pool_ids,
+            saved_exposed_ids,
+            saved_pool_embeddings,
+            saved_like_vectors,
+            saved_initial_batch,
+            saved_current_round,
+        ),
+        kwargs={
+            'multimodal_floor_snap': saved_multimodal_floor,
+            'selector_ctx_snap': saved_selector_ctx,
+        },
+        daemon=True,
+    )
+    t.start()
+
+    return next_card, prefetch_card, prefetch_card_2
+
+
+def _load_cards_sync(next_bid, result):
+    """Sync path: returns (next_card, prefetch_card, prefetch_card_2)."""
+    # ── Phase 1: prefetch ID selection (CPU-only, no DB) ─────────────
+    pf_bid, pf2_bid = compute_sync_prefetch(
+        result['saved_phase'], result['saved_exposed_ids'], result['saved_initial_batch'],
+        result['saved_current_round'], result['saved_pool_ids'],
+        result['saved_pool_embeddings'], result['saved_like_vectors'],
+        saved_multimodal_floor=result['saved_multimodal_floor'],
+        selector_ctx=result.get('saved_selector_ctx'),
+    )
+
+    # ── Phase 2: single batch DB call (1 RTT for next + pf + pf2) ────
+    _fetch_ids = [bid for bid in [next_bid, pf_bid, pf2_bid] if bid]
+    _fetched = {c['canonical_bld_id']: c for c in engine.get_buildings_by_ids(_fetch_ids)}
+    next_card       = _fetched.get(next_bid)
+    prefetch_card   = _fetched.get(pf_bid)   if pf_bid   else None
+    prefetch_card_2 = _fetched.get(pf2_bid)  if pf2_bid  else None
+
+    return next_card, prefetch_card, prefetch_card_2
+
+
+def _load_cards(session, next_bid, result):
+    """Step 9. Returns (next_card, prefetch_card, prefetch_card_2, prefetch_strategy)."""
+    # 9. Card fetch + prefetch (outside transaction — no lock held)
+    # All building IDs were resolved inside the transaction (step 8).
+    # DB fetches are batched here: 3 sequential RTTs → 1 RTT.
+    #
+    # Paths:
+    #   next_bid is None  → converged/exhausted; next_card stays None
+    #     (S3: no end-of-stream card — frontend renders end-screen on is_analysis_completed).
+    #   async_prefetch_enabled=True  → reads prefetch:{sid}:{round} cache populated
+    #     by the previous swipe's background thread (PERF-PREFETCH-CHAIN), hydrates
+    #     next_card + prefetch_card_2 from cached IDs, and spawns this swipe's
+    #     background thread to populate the cache for the next swipe.
+    #   sync (default)  → compute pf_bid + pf2_bid (CPU-only), then
+    #     fetch all three IDs in a single get_buildings_by_ids call (1 RTT).
+    if next_bid == _ACTION_CARD_ID:
+        # Converged: serve the synthetic action card — no DB fetch needed.
+        # is_analysis_completed stays False; the user is NOT forced to the report.
+        return _build_action_card(), None, None, 'sync'
+
+    if next_bid is None:
+        # User accepted the action card (RIGHT swipe) or pool truly exhausted — no
+        # DB fetch needed; next_card stays None.
+        return None, None, None, 'sync'
+
+    if settings.RECOMMENDATION.get('async_prefetch_enabled', False):
+        return (*_load_cards_async(session, next_bid, result), 'async-thread')
+
+    return (*_load_cards_sync(next_bid, result), 'sync')
+
+
+def _log_swipe_timing(_timing_breakdown, _cache_misses, result):
+    # §6 logging
+    logger.info(
+        '[SWIPE TIMING] lock=%dms embed=%dms select=%dms prefetch=%dms total=%dms | phase=%s cache_hit=%s kind=%s',
+        _timing_breakdown['lock_ms'],
+        _timing_breakdown['embed_ms'],
+        _timing_breakdown['select_ms'],
+        _timing_breakdown['prefetch_ms'],
+        _timing_breakdown['total_ms'],
+        result['saved_phase'],
+        _cache_misses == 0,
+        result.get('_card_kind', '-'),
+    )
+
+
+def _swipe_response(session, next_bid, next_card, prefetch_card, prefetch_card_2,
+                    _action_card_accepted, confidence, prefetch_strategy):
+    # is_analysis_completed semantics (TASTE-FLOW):
+    # - False when next_card is the action card (convergence detected, user NOT forced).
+    # - True ONLY when the user explicitly RIGHT-swiped the action card (_action_card_accepted)
+    #   OR when pool is genuinely exhausted with no action-card alternative.
+    # - Old behaviour (phase=='converged' → completed) is now gated by _action_card_accepted.
+    _is_completed = _action_card_accepted or (
+        next_card is None
+        and session.phase in ('converged', 'completed')
+        and next_bid != _ACTION_CARD_ID
+    )
+    return Response({
+        'accepted': True,
+        'session_status': session.status,
+        'progress': _progress(session),
+        'next_image': next_card,
+        'prefetch_image': prefetch_card,
+        'prefetch_image_2': prefetch_card_2,
+        'is_analysis_completed': _is_completed,
+        'can_continue': (
+            len([pid for pid in session.pool_ids if pid not in set(session.exposed_ids)]) >= 1
+        ),
+        'confidence': confidence,  # float [0,1] or null per spec C-1
+        # 'sync' | 'async-thread' (matches telemetry payload). Exposes which
+        # prefetch path served the response — useful for client perf debug +
+        # required by test_first_swipe_hits_prefetch_cache (PR #145 F4).
+        'prefetch_strategy': prefetch_strategy,
+    })
+
+
 class SwipeView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -161,17 +357,7 @@ class SwipeView(APIView):
         action          = request.data.get('action')
         idempotency_key = request.data.get('idempotency_key', '')
 
-        # Validate and sanitize client_buffer_ids: list of building_ids the frontend has
-        # prefetched in its visible queue (not yet swiped). Merging these into exposed_ids
-        # prevents the backend from re-selecting cards the user already has loaded,
-        # which eliminates frontend/backend queue drift ("card stuck" + "same card twice" bugs).
-        raw_buffer = request.data.get('client_buffer_ids') or []
-        if not isinstance(raw_buffer, list):
-            raw_buffer = []
-        client_buffer_ids = [
-            s for s in raw_buffer
-            if isinstance(s, str) and 0 < len(s) <= 20
-        ][:10]
+        client_buffer_ids = _sanitize_client_buffer_ids(request)
 
         extend_requested = bool(request.data.get('extend', False))
 
@@ -219,17 +405,7 @@ class SwipeView(APIView):
         # Unpack transaction result
         session            = result['session']
         next_bid           = result['next_bid']
-        saved_pool_ids     = result['saved_pool_ids']
-        saved_exposed_ids  = result['saved_exposed_ids']
-        saved_like_vectors = result['saved_like_vectors']
-        saved_initial_batch = result['saved_initial_batch']
-        saved_current_round = result['saved_current_round']
-        saved_phase             = result['saved_phase']
-        saved_multimodal_floor  = result['saved_multimodal_floor']
-        saved_pool_embeddings   = result['saved_pool_embeddings']
         saved_recent_actions  = result['saved_recent_actions']
-        saved_selector_ctx    = result.get('saved_selector_ctx')
-        _card_kind            = result.get('_card_kind', '-')
         _embedding_stats      = result['_embedding_stats']
         _pool_escalation_fired = result['_pool_escalation_fired']
         _timing_marks         = result['_timing_marks']
@@ -242,118 +418,8 @@ class SwipeView(APIView):
             _timing_marks[step] = round((_time.perf_counter() - _t_start) * 1000, 2)
 
         # 9. Card fetch + prefetch (outside transaction — no lock held)
-        # All building IDs were resolved inside the transaction (step 8).
-        # DB fetches are batched here: 3 sequential RTTs → 1 RTT.
-        #
-        # Paths:
-        #   next_bid is None  → converged/exhausted; next_card stays None
-        #     (S3: no end-of-stream card — frontend renders end-screen on is_analysis_completed).
-        #   async_prefetch_enabled=True  → reads prefetch:{sid}:{round} cache populated
-        #     by the previous swipe's background thread (PERF-PREFETCH-CHAIN), hydrates
-        #     next_card + prefetch_card_2 from cached IDs, and spawns this swipe's
-        #     background thread to populate the cache for the next swipe.
-        #   sync (default)  → compute pf_bid + pf2_bid (CPU-only), then
-        #     fetch all three IDs in a single get_buildings_by_ids call (1 RTT).
-        prefetch_strategy = 'sync'
-        next_card = None
-        prefetch_card = None
-        prefetch_card_2 = None
-
-        if next_bid == _ACTION_CARD_ID:
-            # Converged: serve the synthetic action card — no DB fetch needed.
-            # is_analysis_completed stays False; the user is NOT forced to the report.
-            next_card = _build_action_card()
-
-        elif next_bid is None:
-            # User accepted the action card (RIGHT swipe) or pool truly exhausted — no
-            # DB fetch needed; next_card stays None.
-            pass
-
-        elif settings.RECOMMENDATION.get('async_prefetch_enabled', False):
-            # IMP-8 async path (PERF-PREFETCH-CHAIN): consume prior swipe's thread
-            # cache write BEFORE spawning this swipe's thread, then batch-fetch
-            # next + prefetch + prefetch_2 in a single get_buildings_by_ids RTT.
-            #
-            # Key algebra:
-            #   Prior swipe wrote: prefetch:{sid}:{prior_saved_current_round + 1}
-            #   prior_saved_current_round + 1 == current saved_current_round (both = N)
-            # So cache.get('prefetch:{sid}:{saved_current_round}') reads the prior write.
-            #
-            # cache.get before t.start() for readability; thread writes key N+1,
-            # consumer reads N — no race on the cache key.
-            #
-            # Note: exposed_ids_snap passed to the thread DOES include T's next_card
-            # (session.exposed_ids already had it added before line 703 snapshot).
-            # It does NOT include T+1's not-yet-selected next_card. So on the
-            # analyzing path, compute_mmr_next(round=N+2, exposed=exposed_at_T) may
-            # return the same card T+1's main thread independently picks as next_bid
-            # (via compute_mmr_next(round=N+1, exposed=exposed_at_T+1)). Cache hit
-            # would then put the same card in both next_image and prefetch_image.
-            # Fixed: dedupe guards below degrade such collisions to None (same as
-            # cache miss) before the batch fetch. Frontend never sees a duplicate.
-            cached = cache.get(f'prefetch:{session.session_id}:{saved_current_round}')
-            pf_id = cached.get('prefetch_card_id') if cached else None
-            pf2_id = cached.get('prefetch_card_2_id') if cached else None
-
-            # Dedupe against next_bid + against each other. On the analyzing path,
-            # compute_mmr_next can return the same card for T's lookahead (round=N+2,
-            # exposed_at_T) as T+1's main pick (round=N+1, exposed_at_T+1) when the
-            # inputs are similar (e.g., dislike streak keeps like_vectors stable).
-            # Frontend does NOT dedupe (App.jsx:521+536 non-instant-swap path), so
-            # duplicate-card-in-prefetch would surface as the user seeing the same
-            # building twice. Degrade dupes to None — same as a cache miss.
-            if pf_id == next_bid:
-                pf_id = None
-            if pf2_id and (pf2_id == next_bid or pf2_id == pf_id):
-                pf2_id = None
-
-            # Batch-fetch next + prefetch + prefetch_2 in a single DB RTT.
-            _async_ids = [bid for bid in [next_bid, pf_id, pf2_id] if bid]
-            _async_fetched = {
-                c['canonical_bld_id']: c
-                for c in engine.get_buildings_by_ids(_async_ids)
-            }
-            next_card = _async_fetched.get(next_bid)
-            prefetch_card = _async_fetched.get(pf_id) if pf_id else None
-            prefetch_card_2 = _async_fetched.get(pf2_id) if pf2_id else None
-
-            t = threading.Thread(
-                target=_async_prefetch_thread,
-                args=(
-                    str(session.session_id),
-                    saved_current_round + 1,     # cache_round key (writes prefetch:{sid}:{N+1})
-                    saved_phase,
-                    saved_pool_ids,
-                    saved_exposed_ids,
-                    saved_pool_embeddings,
-                    saved_like_vectors,
-                    saved_initial_batch,
-                    saved_current_round,
-                ),
-                kwargs={
-                    'multimodal_floor_snap': saved_multimodal_floor,
-                    'selector_ctx_snap': saved_selector_ctx,
-                },
-                daemon=True,
-            )
-            t.start()
-            prefetch_strategy = 'async-thread'
-
-        else:
-            # ── Phase 1: prefetch ID selection (CPU-only, no DB) ─────────────
-            pf_bid, pf2_bid = compute_sync_prefetch(
-                saved_phase, saved_exposed_ids, saved_initial_batch, saved_current_round,
-                saved_pool_ids, saved_pool_embeddings, saved_like_vectors,
-                saved_multimodal_floor=saved_multimodal_floor,
-                selector_ctx=saved_selector_ctx,
-            )
-
-            # ── Phase 2: single batch DB call (1 RTT for next + pf + pf2) ────
-            _fetch_ids = [bid for bid in [next_bid, pf_bid, pf2_bid] if bid]
-            _fetched = {c['canonical_bld_id']: c for c in engine.get_buildings_by_ids(_fetch_ids)}
-            next_card       = _fetched.get(next_bid)
-            prefetch_card   = _fetched.get(pf_bid)   if pf_bid   else None
-            prefetch_card_2 = _fetched.get(pf2_bid)  if pf2_bid  else None
+        next_card, prefetch_card, prefetch_card_2, prefetch_strategy = _load_cards(
+            session, next_bid, result)
 
         _mark('prefetch_done')
         _mark('total')
@@ -369,18 +435,7 @@ class SwipeView(APIView):
             )
         )
 
-        # §6 logging
-        logger.info(
-            '[SWIPE TIMING] lock=%dms embed=%dms select=%dms prefetch=%dms total=%dms | phase=%s cache_hit=%s kind=%s',
-            _timing_breakdown['lock_ms'],
-            _timing_breakdown['embed_ms'],
-            _timing_breakdown['select_ms'],
-            _timing_breakdown['prefetch_ms'],
-            _timing_breakdown['total_ms'],
-            saved_phase,
-            _cache_misses == 0,
-            _card_kind,
-        )
+        _log_swipe_timing(_timing_breakdown, _cache_misses, result)
 
         threading.Thread(
             target=_emit_telemetry_thread,
@@ -388,30 +443,7 @@ class SwipeView(APIView):
             daemon=True,
         ).start()
 
-        # is_analysis_completed semantics (TASTE-FLOW):
-        # - False when next_card is the action card (convergence detected, user NOT forced).
-        # - True ONLY when the user explicitly RIGHT-swiped the action card (_action_card_accepted)
-        #   OR when pool is genuinely exhausted with no action-card alternative.
-        # - Old behaviour (phase=='converged' → completed) is now gated by _action_card_accepted.
-        _is_completed = _action_card_accepted or (
-            next_card is None
-            and session.phase in ('converged', 'completed')
-            and next_bid != _ACTION_CARD_ID
+        return _swipe_response(
+            session, next_bid, next_card, prefetch_card, prefetch_card_2,
+            _action_card_accepted, confidence, prefetch_strategy,
         )
-        return Response({
-            'accepted': True,
-            'session_status': session.status,
-            'progress': _progress(session),
-            'next_image': next_card,
-            'prefetch_image': prefetch_card,
-            'prefetch_image_2': prefetch_card_2,
-            'is_analysis_completed': _is_completed,
-            'can_continue': (
-                len([pid for pid in session.pool_ids if pid not in set(session.exposed_ids)]) >= 1
-            ),
-            'confidence': confidence,  # float [0,1] or null per spec C-1
-            # 'sync' | 'async-thread' (matches telemetry payload). Exposes which
-            # prefetch path served the response — useful for client perf debug +
-            # required by test_first_swipe_hits_prefetch_cache (PR #145 F4).
-            'prefetch_strategy': prefetch_strategy,
-        })

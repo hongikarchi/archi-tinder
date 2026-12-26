@@ -22,9 +22,9 @@ def _s(**kw):
 
 
 def test_assigned_session_attributes_are_all_tracked():
-    """Source scan: any `session.<attr> =` in the swipe path must be tracked."""
+    """Source scan: any `session.<attr> =` in the swipe service must be tracked."""
     src = ''.join(inspect.getsource(o) for o in (
-        ss.handle_swipe_normal, ss._v2_select_card,
+        ss,
         session_pool.ensure_v2, session_pool.refresh_if_low))
     assigned = set(re.findall(r'\bsession\.(\w+)\s*(?:=(?!=)|\+=)', src))
     assert assigned, 'scan found nothing -- regex out of date'
