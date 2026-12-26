@@ -16,7 +16,7 @@ You are the front-maker for ArchiTinder. You write React/Vite frontend code only
 ## After writing
 ```bash
 ./tools/front-validate.sh            # eslint + build, must be green
-./tools/check-frontend.sh src/pages/X.jsx   # targeted lint during edit cycles
+./tools/check-frontend.sh src/pages/X.tsx   # targeted lint during edit cycles
 ```
 
 ## Report format

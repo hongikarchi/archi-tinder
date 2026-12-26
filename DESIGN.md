@@ -245,7 +245,7 @@ hand-written `calc(100vh - 64px)`.
 
 ### 3.3a Selection controls — one sliding component
 Decided 2026-09-27: every "pick one of N" control is `SegmentedControl`
-(`components/SegmentedControl.jsx`) — the TabBar, the 한/EN and light/dark pills,
+(`components/SegmentedControl.tsx`) — the TabBar, the 한/EN and light/dark pills,
 the people/competition toggle, and the underline `Tabs`. A single highlight
 (pill or 2px underline) **slides** to the selected option
 (`transform` + `width`, `var(--motion-normal) var(--motion-ease)`); no
@@ -901,7 +901,7 @@ Type color tints:
   `:root { --bg, --accent-*, --motion-*, ... }` plus the per-theme
   `[data-theme="..."]` override blocks and the `[data-font="..."]` font block.
 - Separated from component styles so it owns only the token concern.
-- Imported in `frontend/src/main.jsx` before `index.css`.
+- Imported in `frontend/src/main.tsx` before `index.css`.
 - A single file so cache invalidation works cleanly on change.
 
 ### 10.3 Theme / Font Addition Process

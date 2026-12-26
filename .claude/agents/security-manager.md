@@ -59,11 +59,11 @@ Given a list of changed files, read each one and check for the issues below.
 - No tokens or passwords in query strings or URL params
 
 **API endpoint injection**
-- Check every `callApi()` and `fetch()` call in `api/client.js` and any component that builds URLs
+- Check every `callApi()` and `fetch()` call in `api/client.ts` and any component that builds URLs
 - Every template literal in a URL path (e.g. `/projects/${id}/`) must use a value that comes from backend responses or hardcoded constants — never from user text input, URL params, or form fields
 - Flag: any URL path variable that traces back to `useState`, `useRef`, `input`, `query`, `e.target.value`, `searchParams`, or props originating from user input
 - Safe sources: UUIDs returned by backend (`session_id`, `project_id`), enum-like values from button clicks (`provider` = `'google'`), integer page numbers from code
-- Flag: string concatenation or interpolation in URLs outside `api/client.js` (all API calls should go through the centralized client)
+- Flag: string concatenation or interpolation in URLs outside `api/client.ts` (all API calls should go through the centralized client)
 
 ---
 
@@ -101,7 +101,7 @@ Critical:
 2. [backend] views.py:89 — endpoint missing IsAuthenticated permission class
 
 Warning:
-1. [frontend] LoginPage.jsx:18 — access token logged to console
+1. [frontend] LoginPage.tsx:18 — access token logged to console
 ```
 
 Severity levels:

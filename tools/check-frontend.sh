@@ -3,7 +3,7 @@
 #
 # Usage:
 #   ./tools/check-frontend.sh                  # lint all + build
-#   ./tools/check-frontend.sh src/pages/X.jsx  # lint specific files only (skips build)
+#   ./tools/check-frontend.sh src/pages/X.tsx  # lint specific files only (skips build)
 #
 # Default mode (no args) runs both `npm run lint` and `npm run build`.
 # Targeted mode (with file args) runs only `npx eslint <files>` for speed

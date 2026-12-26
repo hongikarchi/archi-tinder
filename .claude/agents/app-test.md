@@ -36,8 +36,8 @@ never silently under-test.
 - **FULL** — the complete journey below. Required when the change touches the
   recommendation/swipe path: anything under `backend/apps/recommendation/`, the
   `RECOMMENDATION` dict in `backend/config/settings.py`, session-lifecycle code, or
-  the frontend swipe surface (`SwipePage.jsx`, `TasteStartPage.jsx`, swipe/session
-  logic in `App.jsx`).
+  the frontend swipe surface (`SwipePage.tsx`, `TasteStartPage.tsx`, swipe/session
+  logic in `App.tsx`).
 - **FEATURE-SCOPED** — preflight + the caller's feature checklist + a light
   regression smoke, for changes off the swipe path (profiles, theme/font, boards,
   social, accounts, settings UI). The full 3-persona machinery costs ~20+ min and

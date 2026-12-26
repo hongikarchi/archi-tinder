@@ -59,9 +59,9 @@ async function devLogin() {
     throw new Error(`dev-login failed: HTTP ${res.status} ${await res.text()}`)
   }
   const data = await res.json()
-  // ProtectedRoute (frontend/src/components/ProtectedRoute.jsx) gates on the
-  // App.jsx `userId` React state, seeded from sessionStorage key
-  // 'archithon_user' (App.jsx handleLogin: sessionStorage.setItem
+  // ProtectedRoute (frontend/src/components/ProtectedRoute.tsx) gates on the
+  // App.tsx `userId` React state, seeded from sessionStorage key
+  // 'archithon_user' (App.tsx handleLogin: sessionStorage.setItem
   // ('archithon_user', id) where id = user.user_id). The localStorage JWT
   // keys alone are NOT sufficient -- without this, /board/:id/report
   // silently redirects to /login. Discovered empirically via ab_screenshot.py.
