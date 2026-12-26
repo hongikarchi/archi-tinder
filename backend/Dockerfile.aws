@@ -1,0 +1,35 @@
+# Django API image for the AWS move (docs/research/2026-12-aws-move/).
+# How to build and what was tested: docs/research/2026-12-aws-image.md
+#
+# NOT named `Dockerfile` on purpose: Railway always builds from a file with that
+# name when it finds one, which would change the live production build.
+# Pinned (3.12.16, all platforms) so that a rebuild gives the same image.
+FROM python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
+
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+WORKDIR /app
+
+# requirements.aws.lock pins every package; its first lines say how it was made.
+# Wheels only: a source compile under ARM emulation takes hours, so fail instead.
+# pip writes the bytecode one file at a time, 14 minutes there; compileall on 8 cores takes 3.
+COPY requirements.aws.lock .
+RUN pip install --no-cache-dir --no-compile --no-deps --only-binary=:all: -r requirements.aws.lock \
+    && pip check && python -m compileall -q -j 8 /usr/local/lib/python3.12/site-packages
+
+COPY . .
+
+# settings.py needs these names at import time; the dummies exist for this RUN only.
+RUN DJANGO_DEBUG=True DJANGO_SECRET_KEY=build \
+    DB_HOST=x DB_NAME=x DB_USER=x DB_PASSWORD=x \
+    BUILDINGS_DB_HOST=x BUILDINGS_DB_NAME=x BUILDINGS_DB_USER=x BUILDINGS_DB_PASSWORD=x \
+    python manage.py collectstatic --noinput
+
+RUN useradd --create-home app
+USER app
+
+# No migrate here: the runtime DB role has no DDL (docs/runbooks/deploy.md).
+# gunicorn flags = startCommand in railway.toml, plus --keep-alive: CloudFront reuses
+# an idle connection for 5 s, gunicorn closes it after 2 s by default (a race = 502).
+ENV PORT=8000
+EXPOSE 8000
+CMD ["sh", "-c", "exec gunicorn -c gunicorn.conf.py config.wsgi:application --bind 0.0.0.0:$PORT --worker-class gthread --workers 3 --threads 4 --timeout 120 --keep-alive 65"]

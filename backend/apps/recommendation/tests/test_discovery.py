@@ -3,7 +3,7 @@ test_discovery.py — Discovery tab v3.2 endpoint coverage.
 
 Tests cover:
   - DiscoveryFeedView GET (cold Tier-1, warm Tier-2/3, buffer param, 401)
-  - DiscoveryFeedbackView POST (like, pass, draft_id in/out, validation errors, 401)
+  - DiscoveryFeedbackView POST (like, dislike, draft_id in/out, validation errors, 401)
   - DiscoveryPromoteView POST (by draft_id, most-recent fallback, 400 no likes)
   - BoardSurpriseView GET (cold, warm, 401)
   - compute_discovery_tier tier-boundary logic (project_count excludes drafts)
@@ -15,6 +15,8 @@ Tests cover:
   - ISSUE 1: promote-to-taste reuses the draft Project (single board)
   - ISSUE 2: create_discovery_draft with tz_offset_minutes uses local time
 """
+from datetime import timedelta
+
 import numpy as np
 import pytest
 from unittest.mock import patch, MagicMock
@@ -66,8 +68,8 @@ def test_create_discovery_draft_makes_new_board(user_profile):
     assert d1.project_id != d2.project_id
     assert d1.name.startswith(DISCOVERY_DRAFT_PREFIX)
     assert d2.name.startswith(DISCOVERY_DRAFT_PREFIX)
-    assert d1.visibility == 'private'
-    assert d2.visibility == 'private'
+    assert d1.visibility == 'public'
+    assert d2.visibility == 'public'
     # Both boards exist in DB
     assert Project.objects.filter(
         user=user_profile, name__startswith=DISCOVERY_DRAFT_PREFIX
@@ -481,9 +483,9 @@ def test_feedback_without_draft_id_creates_new_draft(auth_client, user_profile):
     payload = resp.json()
     assert 'draft_id' in payload
     assert 'draft_like_count' in payload
-    assert 'draft_pass_count' in payload
+    assert 'draft_dislike_count' in payload
     assert payload['draft_like_count'] == 1
-    assert payload['draft_pass_count'] == 0
+    assert payload['draft_dislike_count'] == 0
 
     # A draft board must have been created
     draft_id = payload['draft_id']
@@ -566,8 +568,33 @@ def test_feedback_invalid_draft_id_creates_new_draft(auth_client, user_profile):
 
 
 @pytest.mark.django_db
-def test_feedback_pass_appends_to_draft(auth_client, user_profile):
-    """POST feedback pass → draft.disliked_ids gets the entry."""
+def test_feedback_dislike_appends_to_draft(auth_client, user_profile):
+    """POST feedback dislike → draft.disliked_ids gets the entry."""
+    with patch('apps.recommendation.views.discovery._dj_connections') as mock_conns:
+        mock_cursor = MagicMock()
+        mock_cursor.__enter__ = lambda s: s
+        mock_cursor.__exit__ = MagicMock(return_value=False)
+        mock_cursor.fetchone.return_value = (1,)
+        mock_conns.__getitem__.return_value.cursor.return_value = mock_cursor
+
+        resp = auth_client.post(
+            '/api/v1/discovery/feedback/',
+            {'canonical_bld_id': 'bld_000002', 'action': 'dislike'},
+            format='json',
+        )
+
+    assert resp.status_code == 200
+    payload = resp.json()
+    assert payload['draft_dislike_count'] == 1
+    assert 'draft_pass_count' not in payload
+
+    draft = Project.objects.get(project_id=payload['draft_id'], user=user_profile)
+    assert 'bld_000002' in draft.disliked_ids
+
+
+@pytest.mark.django_db
+def test_feedback_legacy_pass_alias_behaves_as_dislike(auth_client, user_profile):
+    """Deprecated 'pass' action is treated exactly as 'dislike'."""
     with patch('apps.recommendation.views.discovery._dj_connections') as mock_conns:
         mock_cursor = MagicMock()
         mock_cursor.__enter__ = lambda s: s
@@ -583,10 +610,9 @@ def test_feedback_pass_appends_to_draft(auth_client, user_profile):
 
     assert resp.status_code == 200
     payload = resp.json()
-    assert payload['draft_pass_count'] == 1
-
+    assert payload['draft_dislike_count'] == 1
     draft = Project.objects.get(project_id=payload['draft_id'], user=user_profile)
-    assert 'bld_000002' in draft.disliked_ids
+    assert draft.disliked_ids == ['bld_000002']
 
 
 @pytest.mark.django_db
@@ -635,6 +661,7 @@ def test_feedback_invalid_action(auth_client):
         format='json',
     )
     assert resp.status_code == 400
+    assert resp.json()['detail'] == 'action must be "like" or "dislike"'
 
 
 @pytest.mark.django_db
@@ -688,10 +715,11 @@ def test_promote_with_draft_id_uses_that_draft(auth_client, user_profile):
 @pytest.mark.django_db
 def test_promote_without_draft_id_uses_most_recent(auth_client, user_profile):
     """promote-to-taste without draft_id falls back to the most-recent draft."""
-    # Create two drafts; second is more recent (relies on auto_now updated_at).
     # draft1 exists but has no likes — draft2 has likes and is more recent.
-    create_discovery_draft(user_profile)
+    draft1 = create_discovery_draft(user_profile)
     draft2 = create_discovery_draft(user_profile)
+    # Both can land on one clock tick (Windows); equal keys have no defined order.
+    Project.objects.filter(pk=draft1.pk).update(updated_at=draft2.updated_at - timedelta(minutes=1))
     draft2.liked_ids = [{'id': f'bld_{i:06d}', 'intensity': 1.0} for i in range(10)]
     draft2.save(update_fields=['liked_ids'])
 
@@ -779,7 +807,6 @@ def test_surprise_warm_returns_taste_ranked(auth_client, user_profile):
             {'id': 'L002', 'intensity': 1.0},
         ],
         disliked_ids=['D001'],
-        saved_ids=[{'id': 'S001', 'saved_at': '2026-05-14T00:00:00Z'}],
     )
 
     cards = _make_cards(['R001', 'R002', 'R003', 'R004', 'R005',
@@ -794,7 +821,7 @@ def test_surprise_warm_returns_taste_ranked(auth_client, user_profile):
     assert resp.status_code == 200
     assert 'Curated' in payload['title']
     assert len(payload['cards']) == 10
-    blocked_ids = {'L001', 'L002', 'D001', 'S001'}
+    blocked_ids = {'L001', 'L002', 'D001'}
     assert blocked_ids.isdisjoint(card['canonical_bld_id'] for card in payload['cards'])
 
 
@@ -904,7 +931,7 @@ def test_feedback_disliked_ids_capped_at_200(auth_client, user_profile):
 
         resp = auth_client.post(
             '/api/v1/discovery/feedback/',
-            {'canonical_bld_id': 'bld_001000', 'action': 'pass', 'draft_id': draft_id_str},
+            {'canonical_bld_id': 'bld_001000', 'action': 'dislike', 'draft_id': draft_id_str},
             format='json',
         )
     assert resp.status_code == 200
@@ -1090,7 +1117,7 @@ def test_guest_promote_blocked_at_board_limit(user_profile):
     assert data.get('reason') == 'board_limit_reached'
 
 
-# ── Security: swipe/bookmark non-existent building → 404 (fix ②) ────────────
+# ── Security: swipe non-existent building → 404 (fix ②) ────────────
 
 @pytest.mark.django_db
 def test_swipe_nonexistent_building_returns_404(auth_client, user_profile):
@@ -1133,34 +1160,6 @@ def test_swipe_nonexistent_building_returns_404(auth_client, user_profile):
                 'canonical_bld_id': 'bld_999999',
                 'action': 'like',
                 'idempotency_key': 'test-idem-1',
-            },
-            format='json',
-        )
-
-    assert resp.status_code == 404
-    assert resp.json().get('detail') == 'building not found'
-
-
-@pytest.mark.django_db
-def test_bookmark_nonexistent_building_returns_404(auth_client, user_profile):
-    """Bookmark with a card_id that does not exist in buildings DB → 404."""
-    from apps.recommendation.models import Project
-
-    project = Project.objects.create(user=user_profile, name='BookmarkProject')
-
-    with patch('apps.recommendation.services.swipe_service.connections') as mock_conns:
-        mock_cursor = MagicMock()
-        mock_cursor.__enter__ = lambda s: s
-        mock_cursor.__exit__ = MagicMock(return_value=False)
-        mock_cursor.fetchone.return_value = None  # building not found
-        mock_conns.__getitem__.return_value.cursor.return_value = mock_cursor
-
-        resp = auth_client.post(
-            f'/api/v1/projects/{project.project_id}/bookmark/',
-            {
-                'card_id': 'bld_999999',
-                'action': 'save',
-                'rank': 5,
             },
             format='json',
         )
@@ -1481,6 +1480,45 @@ def test_promote_builds_pool_from_taste_seeded_pool(auth_client, user_profile):
     assert session.current_pool_tier == 1
     # seeds are in the pool and marked exposed -> never re-served
     assert set(seeds) <= set(session.exposed_ids)
+    # taste_v2: marker, no fixed start cards, no tags, swipes counted from the seeded likes
+    assert session.original_filters['selector'] == 'taste_v2'
+    assert session.original_filters['taste_tags'] == []
+    assert session.original_filters['round_offset'] == len(seeds)
+    assert session.initial_batch == []
+    assert session.current_round == len(seeds)
+    assert session.phase == 'analyzing'              # taste_v2_analyzing_min_likes = 1
+    assert set(session.pool_scores) == set(pool) and set(session.pool_scores.values()) == {0.0}
+
+
+@pytest.mark.django_db
+def test_promote_fetches_seed_and_dislike_embeddings_in_one_call(auth_client, user_profile):
+    """Seeds + dislike-window ids go through ONE early get_pool_embeddings call;
+    the only other call is the pool lookup (a cache hit in production)."""
+    seeds = [f'bld_{i:06d}' for i in range(10)]
+    draft = create_discovery_draft(user_profile)
+    draft.liked_ids = [{'id': sid, 'intensity': 1.0} for sid in seeds]
+    draft.disliked_ids = ['bld_000050', 'bld_000051']
+    draft.save(update_fields=['liked_ids', 'disliked_ids'])
+
+    mock_emb = np.array([0.1] * 384, dtype=np.float64)
+    pool = seeds + ['bld_000010', 'bld_000011']
+    with (
+        patch(_PROMOTE_PATCH + 'get_pool_embeddings',
+              side_effect=lambda ids: {i: mock_emb for i in ids}) as gpe,
+        patch(_PROMOTE_PATCH + 'update_preference_vector', side_effect=lambda pv, emb, a: emb),
+        patch(_PROMOTE_PATCH + 'create_taste_seeded_pool',
+              return_value=(pool, {})),
+        patch(_PROMOTE_PATCH + 'get_buildings_by_ids', return_value=[_card('bld_000010')]),
+    ):
+        resp = auth_client.post(
+            '/api/v1/discovery/promote-to-taste/',
+            {'draft_id': str(draft.project_id)}, format='json',
+        )
+    assert resp.status_code == 201
+    assert gpe.call_count == 2
+    first = gpe.call_args_list[0][0][0]
+    assert set(first) == set(seeds) | {'bld_000050', 'bld_000051'}
+    assert list(gpe.call_args_list[1][0][0]) == pool
 
 
 @pytest.mark.django_db
@@ -1497,3 +1535,115 @@ def test_promote_falls_back_to_relaxation_when_taste_pool_fails(auth_client, use
     assert resp.status_code == 201
     taste.assert_called_once()
     relax.assert_called_once()
+
+
+@pytest.mark.django_db
+def test_promote_first_cards_come_from_v2_selector(auth_client, user_profile):
+    """Promoted sessions pick next/prefetch cards with session_selector.select_next
+    (exposed = the seed ids), not centroid MMR / farthest-point, and seed the
+    first swipe's prefetch cache (key arithmetic unchanged: seeded_count + 1)."""
+    from django.core.cache import cache
+    from apps.recommendation.models import AnalysisSession
+    seeds = [f'bld_{i:06d}' for i in range(10)]
+    draft = create_discovery_draft(user_profile)
+    draft.liked_ids = [{'id': sid, 'intensity': 1.0} for sid in seeds]
+    draft.save(update_fields=['liked_ids'])
+
+    pool = seeds + [f'bld_{i:06d}' for i in range(10, 16)]
+    picks = iter([(f'bld_{i:06d}', 'match') for i in range(10, 16)])
+    centroid = np.array([1.0] + [0.0] * 383)
+    with (
+        patch('apps.recommendation.views.discovery.session_selector.select_next',
+              side_effect=lambda *a, **k: next(picks)) as sel,
+        patch('apps.recommendation.views.discovery.engine.compute_taste_centroids',
+              return_value=([centroid], centroid)),
+    ):
+        resp, taste, relax = _promote_post(
+            auth_client, draft,
+            taste_pool={'return_value': (pool, {})},
+        )
+
+    assert resp.status_code == 201
+    assert sel.call_count == 5                      # 3 response cards + 2 for the first swipe's cache
+    first_call = sel.call_args_list[0]
+    assert set(seeds) <= set(first_call.args[1])    # exposed = seeds
+    assert first_call.args[3] == []                 # no initial_batch
+    session = AnalysisSession.objects.get(session_id=resp.json()['session_id'])
+    assert session.exposed_ids[-1] == 'bld_000010'
+    cached = cache.get(f'prefetch:{session.session_id}:{len(seeds) + 1}')
+    assert cached == {'prefetch_card_id': 'bld_000012', 'prefetch_card_2_id': 'bld_000013'}
+
+
+# ── Feedback draft-creation idempotency (concurrent first likes) ──────────────
+
+def _post_feedback(client, bld_id, action='like', **extra):
+    with patch('apps.recommendation.views.discovery._dj_connections') as mock_conns:
+        mock_cursor = MagicMock()
+        mock_cursor.__enter__ = lambda s: s
+        mock_cursor.__exit__ = MagicMock(return_value=False)
+        mock_cursor.fetchone.return_value = (1,)
+        mock_conns.__getitem__.return_value.cursor.return_value = mock_cursor
+        return client.post(
+            '/api/v1/discovery/feedback/',
+            {'canonical_bld_id': bld_id, 'action': action, **extra},
+            format='json',
+        )
+
+
+@pytest.mark.django_db
+def test_feedback_no_draft_id_twice_reuses_recent_draft(auth_client, user_profile):
+    r1 = _post_feedback(auth_client, 'bld_000001')
+    r2 = _post_feedback(auth_client, 'bld_000002')
+    assert r1.status_code == 200 and r2.status_code == 200
+    assert r1.json()['draft_id'] == r2.json()['draft_id']
+    assert r2.json()['draft_like_count'] == 2
+    drafts = Project.objects.filter(user=user_profile, name__startswith=DISCOVERY_DRAFT_PREFIX)
+    assert drafts.count() == 1
+
+
+@pytest.mark.django_db
+def test_feedback_no_draft_id_old_draft_creates_new(auth_client, user_profile):
+    from datetime import timedelta
+    from django.utils import timezone
+    from apps.recommendation.discovery_feed import DISCOVERY_DRAFT_REUSE_WINDOW_SECONDS
+
+    old = create_discovery_draft(user_profile)
+    Project.objects.filter(pk=old.pk).update(
+        created_at=timezone.now() - timedelta(seconds=DISCOVERY_DRAFT_REUSE_WINDOW_SECONDS + 60)
+    )
+    resp = _post_feedback(auth_client, 'bld_000001')
+    assert resp.status_code == 200
+    assert resp.json()['draft_id'] != str(old.project_id)
+    assert Project.objects.filter(
+        user=user_profile, name__startswith=DISCOVERY_DRAFT_PREFIX
+    ).count() == 2
+
+
+@pytest.mark.django_db
+def test_feedback_valid_draft_id_unchanged(auth_client, user_profile):
+    first = create_discovery_draft(user_profile)
+    other = create_discovery_draft(user_profile)  # newer draft must not be picked
+    resp = _post_feedback(auth_client, 'bld_000001', draft_id=str(first.project_id))
+    assert resp.status_code == 200
+    assert resp.json()['draft_id'] == str(first.project_id)
+    assert resp.json()['draft_like_count'] == 1
+    other.refresh_from_db()
+    assert not other.liked_ids
+
+
+@pytest.mark.django_db
+def test_guest_at_board_limit_blocked_but_reuses_recent_draft(auth_client, user_profile):
+    user_profile.is_guest = True
+    user_profile.save(update_fields=['is_guest'])
+    for i in range(3):
+        Project.objects.create(user=user_profile, name=f'Board {i}')
+
+    resp = _post_feedback(auth_client, 'bld_000001')
+    assert resp.status_code == 403
+    assert resp.json()['reason'] == 'board_limit_reached'
+
+    # A just-created draft (e.g. from a concurrent request) is reused, not blocked.
+    draft = create_discovery_draft(user_profile)
+    resp = _post_feedback(auth_client, 'bld_000002')
+    assert resp.status_code == 200
+    assert resp.json()['draft_id'] == str(draft.project_id)

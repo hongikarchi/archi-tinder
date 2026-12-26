@@ -1,0 +1,105 @@
+# Rehearsal of the move to Amazon on one PC. Run it with the commands in README.md.
+# The network is internal: containers reach each other, nothing on the internet, and no port is published.
+name: aws-move
+
+networks:
+  default: {internal: true}
+
+volumes:
+  work: {}
+
+x-db: &db
+  healthcheck: {test: [CMD, pg_isready, -h, 127.0.0.1, -U, postgres], interval: 1s, retries: 60}
+  shm_size: 1g   # parallel vector index builds need shared memory
+
+x-store: &store
+  image: chrislusf/seaweedfs:4.59
+  command: server -dir=/data -s3 -s3.config=/store.json -volume.max=100
+  volumes: ['./store.json:/store.json:ro']
+
+x-api: &api
+  build: {context: .., dockerfile: Dockerfile.aws}
+  image: archi-tinder-api:aws-move
+
+x-api-env: &api-env
+  DJANGO_SECRET_KEY: local-rehearsal-only-secret-key-that-is-longer-than-fifty-characters
+  DJANGO_DEBUG: 'False'
+  ALLOWED_HOSTS: api
+  DB_SSLMODE: disable
+  BUILDINGS_DB_SSLMODE: disable
+  DB_NAME: user_data
+  BUILDINGS_DB_NAME: archi_data
+  DB_PASSWORD: local
+  BUILDINGS_DB_PASSWORD: local
+  REDIS_URL: redis://redis:6379/0
+  R2_ACCESS_KEY_ID: local
+  R2_SECRET_ACCESS_KEY: local-secret
+
+services:
+  source-db:   # stands in for Neon
+    <<: *db
+    build: {context: ., dockerfile: db.Dockerfile, args: {PGVECTOR: 0.8.0}}
+    image: aws-move-db:17.12-vector0.8.0
+    command: postgres -c shared_buffers=1GB -c max_wal_size=8GB
+    environment: {POSTGRES_PASSWORD: local, POSTGRES_INITDB_ARGS: --locale=C.UTF-8}
+
+  target-db:   # stands in for RDS with 2 vCPU and 2 GB; shared_buffers = a quarter, as RDS sets it
+    <<: *db
+    build: {context: ., dockerfile: db.Dockerfile, args: {PGVECTOR: 0.8.6}}
+    image: aws-move-db:17.12-vector0.8.6
+    command: postgres -c shared_buffers=512MB
+    cpus: 2
+    mem_limit: 2g
+    environment: {POSTGRES_USER: local, POSTGRES_PASSWORD: local, POSTGRES_DB: postgres}   # locale en_US.utf8, as on RDS
+
+  source-files: *store   # stands in for R2
+  target-files: *store   # stands in for S3
+
+  tools:   # the scripts run in here
+    build: {context: ., dockerfile: tools.Dockerfile}
+    image: aws-move-tools
+    volumes:
+      - .:/aws-move:ro
+      - ../trial-init.sql:/trial-init.sql:ro
+      - ../../pipeline/core:/pipeline/core:ro
+      - ../../pipeline/tools:/pipeline/tools:ro
+      - ../../pipeline/docs:/pipeline/docs:ro
+      - work:/work
+
+  redis:
+    image: redis:7-alpine
+    command: redis-server --maxmemory 128mb --maxmemory-policy allkeys-lru   # as planned for the new server
+
+  data:   # Django's migrations and made-up rows, on the source. Started by hand, once
+    <<: *api
+    image: ${DATA_IMAGE:-archi-tinder-api:aws-move}   # an older one makes older tables
+    profiles: [data]
+    command: sh -c "python manage.py migrate --noinput -v0 && python /make_user_data.py"
+    volumes: ['./make_user_data.py:/make_user_data.py:ro']
+    environment:
+      <<: *api-env
+      DB_HOST: source-db
+      DB_USER: neondb_owner
+      BUILDINGS_DB_HOST: source-db
+      BUILDINGS_DB_USER: make_web
+      R2_ENDPOINT_URL: http://source-files:8333
+      R2_AVATAR_BUCKET: avatars
+      R2_WORKS_BUCKET: works
+
+  api:    # the server of this branch. run.sh says which side it uses; defaults: databases moved, photos not yet
+    <<: *api
+    profiles: [api]
+    environment:
+      <<: *api-env
+      DB_HOST: ${API_DB-target}-db
+      DB_NAME: user_data${API_DB_SUFFIX-}
+      DB_USER: make_web_app
+      DB_POOL_MAX_SIZE: '6'
+      BUILDINGS_DB_HOST: ${API_DB-target}-db
+      BUILDINGS_DB_NAME: archi_data${API_DB_SUFFIX-}
+      BUILDINGS_DB_USER: make_web
+      R2_ENDPOINT_URL: http://${API_FILES-source}-files:8333
+      R2_AVATAR_BUCKET: ${API_BUCKET-}avatars
+      R2_WORKS_BUCKET: ${API_BUCKET-}works
+      AVATAR_PUBLIC_BASE_URL: ${API_AVATARS-https://pub-old.example.com}
+      WORKS_PUBLIC_BASE_URL: https://works.example.com

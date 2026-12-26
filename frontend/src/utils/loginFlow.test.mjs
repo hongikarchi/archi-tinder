@@ -11,15 +11,15 @@ import assert from 'node:assert/strict'
 import {
   LOGIN_SWIPE_ACTIONS,
   ONBOARDING_ROLES,
-  normalizeGuestName,
-  buildGuestLoginPayload,
   hasGoogleLogin,
   getLoginSwipeAction,
   isDisplayNameReady,
   isIdFormatValid,
   isRoleReady,
   isGuestProfileReady,
-} from './loginFlow.js'
+  idLoginErrorKey,
+  shouldPromptGoogleLink,
+} from './loginFlow.ts'
 
 // ---------------------------------------------------------------------------
 // ONBOARDING_ROLES shape
@@ -181,77 +181,48 @@ describe('isGuestProfileReady', () => {
 })
 
 // ---------------------------------------------------------------------------
-// normalizeGuestName
+// ID + password login fallback
 // ---------------------------------------------------------------------------
-describe('normalizeGuestName', () => {
-  test('empty string returns Guest', () => {
-    assert.equal(normalizeGuestName(''), 'Guest')
+describe('idLoginErrorKey', () => {
+  const http = status => Object.assign(new Error('x'), { status })
+
+  test('only HTTP 400 reads as wrong ID or password', () => {
+    assert.equal(idLoginErrorKey(http(400)), 'login.error.wrongIdPassword')
   })
 
-  test('whitespace-only string returns Guest', () => {
-    assert.equal(normalizeGuestName('   '), 'Guest')
+  test('429 is the throttle', () => {
+    assert.equal(idLoginErrorKey(http(429)), 'login.error.tooManyTries')
   })
 
-  test('non-string input returns Guest', () => {
-    assert.equal(normalizeGuestName(null), 'Guest')
-    assert.equal(normalizeGuestName(undefined), 'Guest')
-    assert.equal(normalizeGuestName(42), 'Guest')
+  test('fetch failure and timeout are network errors', () => {
+    assert.equal(idLoginErrorKey(new TypeError('Failed to fetch')), 'login.error.network')
+    assert.equal(idLoginErrorKey(Object.assign(new Error('aborted'), { name: 'AbortError' })), 'login.error.network')
   })
 
-  test('trims leading/trailing whitespace', () => {
-    assert.equal(normalizeGuestName('  Alice  '), 'Alice')
-  })
-
-  test('caps at 30 characters', () => {
-    const long = 'A'.repeat(40)
-    const result = normalizeGuestName(long)
-    assert.equal(result.length, 30)
-    assert.equal(result, 'A'.repeat(30))
-  })
-
-  test('preserves names within the 30-char limit', () => {
-    assert.equal(normalizeGuestName('Tester'), 'Tester')
+  test('anything else is a generic failure', () => {
+    assert.equal(idLoginErrorKey(http(500)), 'login.error.idFailed')
+    assert.equal(idLoginErrorKey(undefined), 'login.error.idFailed')
   })
 })
 
-// ---------------------------------------------------------------------------
-// buildGuestLoginPayload
-// ---------------------------------------------------------------------------
-describe('buildGuestLoginPayload', () => {
-  test('consent_accepted is strictly true (not merely truthy)', () => {
-    const payload = buildGuestLoginPayload({ displayName: 'Alice', role: 'architect' })
-    assert.strictEqual(payload.consent_accepted, true)
+describe('shouldPromptGoogleLink', () => {
+  test('prompts when no provider is linked', () => {
+    assert.equal(shouldPromptGoogleLink({ providers: [] }), true)
+    assert.equal(shouldPromptGoogleLink({ providers: [], onboarding_required: false }), true)
   })
 
-  test('consent_accepted is true even when displayName is empty', () => {
-    const payload = buildGuestLoginPayload({ displayName: '', role: '' })
-    assert.strictEqual(payload.consent_accepted, true)
+  test('does not prompt when a provider is linked', () => {
+    assert.equal(shouldPromptGoogleLink({ providers: ['google'] }), false)
+    assert.equal(shouldPromptGoogleLink({ providers: ['kakao'] }), false)
   })
 
-  test('display_name is normalized via normalizeGuestName', () => {
-    const payload = buildGuestLoginPayload({ displayName: '  Bob  ', role: 'student' })
-    assert.equal(payload.display_name, 'Bob')
+  test('does not interrupt onboarding', () => {
+    assert.equal(shouldPromptGoogleLink({ providers: [], onboarding_required: true }), false)
   })
 
-  test('empty displayName produces Guest', () => {
-    const payload = buildGuestLoginPayload({ displayName: '', role: 'other' })
-    assert.equal(payload.display_name, 'Guest')
-  })
-
-  test('onboarding_role is passed through', () => {
-    const payload = buildGuestLoginPayload({ displayName: 'Alice', role: 'architect' })
-    assert.equal(payload.onboarding_role, 'architect')
-  })
-
-  test('onboarding_role defaults to empty string when omitted', () => {
-    const payload = buildGuestLoginPayload({ displayName: 'Alice' })
-    assert.equal(payload.onboarding_role, '')
-  })
-
-  test('includes consent_policy_version', () => {
-    const payload = buildGuestLoginPayload({ displayName: 'Alice', role: 'architect' })
-    assert.equal(typeof payload.consent_policy_version, 'string')
-    assert.ok(payload.consent_policy_version.length > 0)
+  test('does not prompt on an unknown user shape', () => {
+    assert.equal(shouldPromptGoogleLink({}), false)
+    assert.equal(shouldPromptGoogleLink(null), false)
   })
 })
 

@@ -3,19 +3,20 @@ import threading
 
 from django.conf import settings
 from django.core.cache import cache
+from django.db import transaction
 from django.utils import timezone
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from ..models import AnalysisSession, SwipeEvent
+from ..models import AnalysisSession
 from .. import engine, event_log
+from ..taste_start import swipe_rules
 from ._shared import _get_profile, _progress
 from ..services.swipe_service import _merge_buffer_into_exposed  # noqa: F401 — re-exported via views/__init__.py
 from ..services.swipe_service import (
     _ACTION_CARD_ID,
     _build_action_card,
-    handle_bookmark,
     handle_swipe_extend,
     handle_swipe_normal,
     build_swipe_telemetry,
@@ -51,6 +52,7 @@ def _async_prefetch_thread(
     pool_ids_snap, exposed_ids_snap, pool_embeddings_snap,
     like_vectors_snap, initial_batch_snap, current_round_snap,
     multimodal_floor_snap=None,
+    *, selector_ctx_snap=None,
 ):
     """IMP-8 (Spec v1.6 §11.1): background thread to compute prefetch cards
     after primary swipe response returns. Result cached for the NEXT swipe's
@@ -78,62 +80,17 @@ def _async_prefetch_thread(
 
     _connections.close_all()  # release parent thread's connections; bg thread gets its own
     try:
-        # Cache stores IDs only — no card hydration needed in thread.
-        # Earlier impl called engine.get_building_card() just to extract
-        # canonical_bld_id back; but pf_bid IS canonical_bld_id (compute_mmr_next
-        # returns IDs, initial_batch[idx] is an ID, farthest_point_from_pool
-        # returns an ID). Removing the DB roundtrips drops thread runtime
-        # ~700ms → ~50ms (compute_mmr_next/farthest_point are pure Python),
-        # dramatically improving cache hit rate for fast swipers (cache writes
-        # before next swipe arrives). Consumer at swipe.py:764 calls
-        # engine.get_buildings_by_ids([next, pf, pf2]) in 1 batch RTT anyway.
-        pf_bid = None
-        pf2_bid = None
-
-        # Compute prefetch_card_id (T+1 swipe's prefetch slot, i.e. round+2 from
-        # snapshot perspective). The main thread at T+1 selects next_card =
-        # initial_batch[current_round_snap+1]; the cache consumer needs the ID
-        # that fills the *prefetch* slot of that same response, which is index +2.
-        if phase == 'exploring':
-            exposed_set = set(exposed_ids_snap)
-            if current_round_snap + 2 < len(initial_batch_snap):
-                cand = initial_batch_snap[current_round_snap + 2]
-                if cand and cand not in exposed_set:
-                    pf_bid = cand
-                else:
-                    pf_bid = engine.farthest_point_from_pool(pool_ids_snap, exposed_ids_snap, pool_embeddings_snap)
-            else:
-                pf_bid = engine.farthest_point_from_pool(pool_ids_snap, exposed_ids_snap, pool_embeddings_snap)
-        elif phase == 'analyzing':
-            pf_bid = engine.compute_mmr_next(
-                pool_ids_snap, exposed_ids_snap, pool_embeddings_snap,
-                like_vectors_snap, current_round_snap + 2,
-                multimodal_floor=multimodal_floor_snap,
-            )
-
-        # Compute prefetch_card_2_id (T+1 swipe's prefetch_2 slot, i.e. round+3
-        # from snapshot perspective). Skip if pf_bid is None (end-of-stream).
-        # Action-card sentinel '__action_card__' is never emitted by compute_mmr_next
-        # or initial_batch (both produce real building IDs), so no explicit guard
-        # needed — the `if pf_bid` already excludes empty/None.
-        if pf_bid:
-            temp_exposed = exposed_ids_snap + [pf_bid]
-            if phase == 'exploring':
-                exposed_set_2 = set(temp_exposed)
-                if current_round_snap + 3 < len(initial_batch_snap):
-                    cand2 = initial_batch_snap[current_round_snap + 3]
-                    if cand2 and cand2 not in exposed_set_2:
-                        pf2_bid = cand2
-                    else:
-                        pf2_bid = engine.farthest_point_from_pool(pool_ids_snap, temp_exposed, pool_embeddings_snap)
-                else:
-                    pf2_bid = engine.farthest_point_from_pool(pool_ids_snap, temp_exposed, pool_embeddings_snap)
-            elif phase == 'analyzing':
-                pf2_bid = engine.compute_mmr_next(
-                    pool_ids_snap, temp_exposed, pool_embeddings_snap,
-                    like_vectors_snap, current_round_snap + 3,
-                    multimodal_floor=multimodal_floor_snap,
-                )
+        # Cache stores IDs only — no card hydration needed in thread (the selector
+        # returns building ids; the consumer batch-fetches them in one RTT).
+        # taste_v2: lookahead slots for the NEXT swipe (see swipe_rules.lookahead).
+        # `phase` / `like_vectors_snap` / `current_round_snap` / `multimodal_floor_snap`
+        # are kept for call-site compatibility; the selector ctx already holds them.
+        if selector_ctx_snap is None:
+            return   # nothing to look ahead with: leave the cache empty (consumer treats it as a miss)
+        pf_bid, pf2_bid = swipe_rules.lookahead(
+            pool_ids_snap, exposed_ids_snap, pool_embeddings_snap,
+            initial_batch_snap, selector_ctx_snap, skip_next=True,
+        )
 
         result = {
             'prefetch_card_id': pf_bid,
@@ -186,40 +143,6 @@ class BuildingBatchView(APIView):
         return Response(cards)
 
 
-# ── Bookmark ──────────────────────────────────────────────────────────────────
-
-class ProjectBookmarkView(APIView):
-    """
-    POST /api/v1/projects/<project_id>/bookmark/
-
-    Toggle bookmark on a building in the result page top-K. Updates
-    Project.saved_ids (list[{id, saved_at}]) and emits a bookmark event
-    per spec §6 + §8 + Spec v1.2 SPEC-UPDATED.
-
-    Request body:
-        {
-          "card_id":    "<building_id>",          # required; string, max 20 chars
-          "action":     "save" | "unsave",        # required
-          "rank":       <int 1-100>,              # required; 1-indexed result-page position
-          "session_id": "<uuid>"                  # optional; for event association
-        }
-
-    Response 200:
-        {
-          "saved_ids": ["B00042", ...],   # full list of currently bookmarked building IDs
-          "count": <int>                  # length of saved_ids
-        }
-    """
-    permission_classes = [IsAuthenticated]
-
-    def post(self, request, project_id):
-        profile = _get_profile(request)
-        if profile is None:
-            from rest_framework import status
-            return Response({'detail': 'unauthenticated'}, status=status.HTTP_401_UNAUTHORIZED)
-        return handle_bookmark(request, profile, project_id)
-
-
 # ── Swipe ─────────────────────────────────────────────────────────────────────
 
 class SwipeView(APIView):
@@ -231,12 +154,6 @@ class SwipeView(APIView):
         profile = _get_profile(request)
         if not profile:
             return Response({'detail': 'Profile not found'}, status=drf_status.HTTP_404_NOT_FOUND)
-
-        session = AnalysisSession.objects.filter(session_id=session_id, user=profile).first()
-        if not session:
-            return Response({'detail': 'Session not found'}, status=drf_status.HTTP_404_NOT_FOUND)
-        if session.status == 'completed':
-            return Response({'detail': 'Session already completed'}, status=drf_status.HTTP_400_BAD_REQUEST)
 
         # Accept both 'canonical_bld_id' (new) and 'building_id' (legacy) for one
         # frontend rollout cycle. Treat both identically; pick whichever is set.
@@ -258,40 +175,42 @@ class SwipeView(APIView):
 
         extend_requested = bool(request.data.get('extend', False))
 
-        if not extend_requested and not canonical_bld_id:
-            return Response({'detail': 'canonical_bld_id is required'}, status=drf_status.HTTP_400_BAD_REQUEST)
-        if not extend_requested and action not in ('like', 'dislike'):
-            return Response({'detail': 'action must be like or dislike'}, status=drf_status.HTTP_400_BAD_REQUEST)
+        # One locked session read serves ownership/404, status, validation and the
+        # swipe itself (previously: an unlocked read here + a second locked read in
+        # the service). Lock order is unchanged (Session -> Project). The response
+        # precedence is unchanged: 404 -> completed 400 -> validation 400.
+        with transaction.atomic():
+            try:
+                session = AnalysisSession.objects.select_for_update().get(
+                    session_id=session_id, user=profile
+                )
+            except AnalysisSession.DoesNotExist:
+                return Response({'detail': 'Session not found'}, status=drf_status.HTTP_404_NOT_FOUND)
+            if session.status == 'completed':
+                return Response({'detail': 'Session already completed'}, status=drf_status.HTTP_400_BAD_REQUEST)
 
-        # S3 extend-session short-circuit. Extend is NOT a real swipe and must not
-        # mutate like/ranking state (no SwipeEvent, no like_vectors, no round bump).
-        if extend_requested:
-            return handle_swipe_extend(request, profile, session, session_id, client_buffer_ids)
+            if not extend_requested and not canonical_bld_id:
+                return Response({'detail': 'canonical_bld_id is required'}, status=drf_status.HTTP_400_BAD_REQUEST)
+            if not extend_requested and action not in ('like', 'dislike'):
+                return Response({'detail': 'action must be like or dislike'}, status=drf_status.HTTP_400_BAD_REQUEST)
 
-        # Idempotency check -- if already processed, return full payload so FE state machine
-        # can read progress/next_image/is_analysis_completed without hitting undefined fields.
-        if idempotency_key and SwipeEvent.objects.filter(
-            idempotency_key=idempotency_key, session=session
-        ).exists():
-            logger.info('Duplicate swipe ignored: %s', idempotency_key)
-            return Response({
-                'accepted': True,
-                'session_status': session.status,
-                'progress': _progress(session),
-                'next_image': None,
-                'prefetch_image': None,
-                'prefetch_image_2': None,
-                'is_analysis_completed': session.status == 'completed',
-                'can_continue': False,
-                'confidence': None,
-                'detail': 'duplicate',
-            }, status=drf_status.HTTP_200_OK)
+            # S3 extend-session short-circuit. Extend is NOT a real swipe and must not
+            # mutate like/ranking state (no SwipeEvent, no like_vectors, no round bump).
+            if extend_requested:
+                return handle_swipe_extend(
+                    request, profile, session, session_id, client_buffer_ids,
+                    session_locked=True,
+                )
 
-        # NORMAL SWIPE PROCESSING
-        result = handle_swipe_normal(
-            request, profile, session, session_id,
-            canonical_bld_id, action, idempotency_key, client_buffer_ids,
-        )
+            # NORMAL SWIPE PROCESSING. Idempotency: no separate EXISTS pre-check; a
+            # duplicate (session, idempotency_key) hits the unique constraint inside
+            # the SwipeEvent savepoint, before any session/project write, and returns
+            # the same 'duplicate' payload.
+            result = handle_swipe_normal(
+                request, profile, session, session_id,
+                canonical_bld_id, action, idempotency_key, client_buffer_ids,
+                session_locked=True,
+            )
 
         # handle_swipe_normal returns a Response on error paths (duplicate race).
         if isinstance(result, Response):
@@ -309,6 +228,8 @@ class SwipeView(APIView):
         saved_multimodal_floor  = result['saved_multimodal_floor']
         saved_pool_embeddings   = result['saved_pool_embeddings']
         saved_recent_actions  = result['saved_recent_actions']
+        saved_selector_ctx    = result.get('saved_selector_ctx')
+        _card_kind            = result.get('_card_kind', '-')
         _embedding_stats      = result['_embedding_stats']
         _pool_escalation_fired = result['_pool_escalation_fired']
         _timing_marks         = result['_timing_marks']
@@ -411,6 +332,7 @@ class SwipeView(APIView):
                 ),
                 kwargs={
                     'multimodal_floor_snap': saved_multimodal_floor,
+                    'selector_ctx_snap': saved_selector_ctx,
                 },
                 daemon=True,
             )
@@ -423,6 +345,7 @@ class SwipeView(APIView):
                 saved_phase, saved_exposed_ids, saved_initial_batch, saved_current_round,
                 saved_pool_ids, saved_pool_embeddings, saved_like_vectors,
                 saved_multimodal_floor=saved_multimodal_floor,
+                selector_ctx=saved_selector_ctx,
             )
 
             # ── Phase 2: single batch DB call (1 RTT for next + pf + pf2) ────
@@ -448,7 +371,7 @@ class SwipeView(APIView):
 
         # §6 logging
         logger.info(
-            '[SWIPE TIMING] lock=%dms embed=%dms select=%dms prefetch=%dms total=%dms | phase=%s cache_hit=%s',
+            '[SWIPE TIMING] lock=%dms embed=%dms select=%dms prefetch=%dms total=%dms | phase=%s cache_hit=%s kind=%s',
             _timing_breakdown['lock_ms'],
             _timing_breakdown['embed_ms'],
             _timing_breakdown['select_ms'],
@@ -456,6 +379,7 @@ class SwipeView(APIView):
             _timing_breakdown['total_ms'],
             saved_phase,
             _cache_misses == 0,
+            _card_kind,
         )
 
         threading.Thread(

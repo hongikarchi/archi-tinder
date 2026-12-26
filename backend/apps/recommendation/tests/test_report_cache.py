@@ -119,6 +119,28 @@ class TestProjectReportGenerateCache:
         assert project.final_report == new_report
         assert project.axis_scores == new_axis
 
+    def test_regenerate_passes_project_disliked_ids(self, auth_client, user_profile):
+        """Regeneration must feed the board's disliked ids to the persona generator."""
+        project = _make_project(
+            user_profile, final_report={'summary': 'old'}, disliked_ids=['D001', 'D002'],
+        )
+
+        with patch('apps.recommendation.services.generate_persona_report',
+                   return_value={'summary': 'new'}) as mock_gen, \
+             patch('apps.recommendation.views.reports.compute_axis_scores', return_value={'form': 0.1}), \
+             patch('apps.recommendation.views.reports.evict_projects_list'), \
+             patch('apps.recommendation.views.reports.evict_project_detail'):
+            resp = auth_client.post(
+                f'/api/v1/projects/{project.project_id}/report/generate/',
+                {'regenerate': True}, format='json',
+            )
+
+        assert resp.status_code == 200
+        mock_gen.assert_called_once()
+        args = mock_gen.call_args[0]
+        assert args[0] == ['B001']
+        assert args[1] == ['D001', 'D002']
+
     def test_no_stored_report_generates_as_before(self, auth_client, user_profile):
         """No final_report yet -- must behave exactly like today (generate path)."""
         new_report = {'summary': 'First persona report'}

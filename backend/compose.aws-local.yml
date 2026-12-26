@@ -1,0 +1,62 @@
+# Local trial of Dockerfile.aws only. Throwaway credentials, no volumes.
+#   docker compose -f backend/compose.aws-local.yml up --build --wait
+#   docker compose -f backend/compose.aws-local.yml down -v
+name: archi-aws-local
+
+x-app: &app
+  build:
+    context: .
+    dockerfile: Dockerfile.aws
+  image: archi-tinder-api:aws-local
+  environment: &env
+    DJANGO_SECRET_KEY: local-trial-only-secret-key-that-is-longer-than-fifty-characters
+    DJANGO_DEBUG: 'False'
+    ALLOWED_HOSTS: localhost,127.0.0.1
+    DB_HOST: db
+    DB_NAME: user_data
+    DB_USER: local
+    DB_PASSWORD: local
+    DB_SSLMODE: disable
+    BUILDINGS_DB_HOST: db
+    BUILDINGS_DB_NAME: user_data
+    BUILDINGS_DB_USER: local
+    BUILDINGS_DB_PASSWORD: local
+    BUILDINGS_DB_SSLMODE: disable
+    REDIS_URL: redis://redis:6379/0
+
+services:
+  db:
+    image: pgvector/pgvector:0.8.2-pg17   # same PostgreSQL 17 / pgvector 0.8 line as Neon and RDS
+    environment:
+      POSTGRES_USER: local
+      POSTGRES_PASSWORD: local
+      POSTGRES_DB: user_data
+    ports: ['127.0.0.1:55432:5432']
+    healthcheck:
+      test: [CMD, pg_isready, -U, local, -d, user_data]
+      interval: 2s
+      retries: 30
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 2s
+      retries: 30
+
+  migrate:
+    <<: *app
+    command: python manage.py migrate --noinput
+    depends_on:
+      db: {condition: service_healthy}
+
+  api:
+    <<: *app
+    ports: ['127.0.0.1:18000:8000']
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, python, -c, "import socket; socket.create_connection(('127.0.0.1', 8000), 2)"]
+      interval: 3s
+      retries: 20

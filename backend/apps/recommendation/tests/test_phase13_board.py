@@ -2,7 +2,7 @@
 test_phase13_board.py — Phase 13 BOARD1: Project visibility + library merge.
 
 Coverage:
-  - Project model: visibility default 'private', reaction_count default 0
+  - Project model: visibility default 'public', reaction_count default 0
   - ProjectSerializer: disliked_ids NEVER in response (owner, public, admin)
   - GET /api/v1/projects/{id}/ — own→200, public→200 anon, private non-owner→403
   - PATCH /api/v1/projects/{id}/ — owner updates name+visibility; follower_count/
@@ -13,6 +13,7 @@ Coverage:
 """
 import pytest
 from unittest.mock import patch
+from django.core.cache import cache
 from apps.recommendation.models import Project
 
 
@@ -21,9 +22,9 @@ from apps.recommendation.models import Project
 @pytest.mark.django_db
 class TestProjectExtensionModel:
 
-    def test_visibility_default_private(self, user_profile):
+    def test_visibility_default_public(self, user_profile):
         p = Project.objects.create(user=user_profile, name='P1')
-        assert p.visibility == 'private'
+        assert p.visibility == 'public'
 
     def test_reaction_count_default_zero(self, user_profile):
         p = Project.objects.create(user=user_profile, name='P1')
@@ -54,7 +55,6 @@ class TestProjectSerializer:
             name='TestBoard',
             liked_ids=[{'id': 'B001', 'intensity': 1.0}],
             disliked_ids=['B999'],
-            saved_ids=[{'id': 'B002', 'saved_at': '2026-04-28T00:00:00Z'}],
             visibility='public',
         )
         defaults.update(kwargs)
@@ -84,11 +84,11 @@ class TestProjectSerializer:
         assert resp.status_code == 200
         assert 'liked_ids' in resp.json()
 
-    def test_saved_ids_exposed(self, auth_client, user_profile):
+    def test_saved_ids_not_exposed(self, auth_client, user_profile):
         project = self._make_project(user_profile)
         resp = auth_client.get(f'/api/v1/projects/{project.project_id}/')
         assert resp.status_code == 200
-        assert 'saved_ids' in resp.json()
+        assert 'saved_ids' not in resp.json()
 
     def test_visibility_and_reaction_count_in_response(self, auth_client, user_profile):
         project = self._make_project(user_profile, visibility='public', reaction_count=0)
@@ -325,6 +325,13 @@ class TestUserProjectsListView:
 @pytest.mark.django_db
 class TestUserProfileBoardsField:
 
+    @pytest.fixture(autouse=True)
+    def _clear_cache(self):
+        # UserProfileDetailView caches the payload; keep tests independent.
+        cache.clear()
+        yield
+        cache.clear()
+
     def test_boards_field_present(self, api_client, user_profile):
         uid = user_profile.user.id
         with patch('apps.recommendation.engine.get_building_thumbnails', return_value=[]):
@@ -389,13 +396,12 @@ class TestUserProfileBoardsField:
         Project.objects.create(
             user=user_profile, name='CountTest', visibility='public',
             liked_ids=[{'id': 'B001', 'intensity': 1.0}, {'id': 'B002', 'intensity': 1.0}],
-            saved_ids=[{'id': 'B003', 'saved_at': '2026-04-28T00:00:00Z'}],
         )
         uid = user_profile.user.id
         with patch('apps.recommendation.engine.get_building_thumbnails', return_value=[]):
             resp = api_client.get(f'/api/v1/users/{uid}/')
         card = resp.json()['boards']['items'][0]
-        assert card['building_count'] == 3  # 2 liked + 1 saved
+        assert card['building_count'] == 2
 
 
 # ── TestBoardsPagination ──────────────────────────────────────────────────────
@@ -469,7 +475,7 @@ class TestBackwardCompatSmoke:
         assert data['name'] == 'SmokePrj'
         assert 'project_id' in data
         # New fields present with safe defaults
-        assert data['visibility'] == 'private'
+        assert data['visibility'] == 'public'
         assert data['reaction_count'] == 0
 
     def test_project_delete_still_works(self, auth_client, user_profile):

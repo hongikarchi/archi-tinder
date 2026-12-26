@@ -1,0 +1,115 @@
+/* Blur the top card photo while the promote-to-Taste call is in flight.
+   Applied to the card-stack wrapper so SwipeCard.jsx (shared with Taste) is
+   untouched; the card's own overflow:hidden clips the scaled photo, and the
+   bottom hint text stays crisp because only <img> is filtered. */
+.blurStack img {
+  filter: blur(18px);
+  transform: scale(1.12);
+}
+
+/* Paper ChoiceCards (trigger / 50-cap) have no <img>: soften the whole card so
+   its text does not fight the overlay message. */
+.blurStack [data-choice-card] {
+  filter: blur(7px);
+}
+
+/* Photo overlay: white/black rgba literals are allowed here (cards are photos). */
+.overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  border-radius: 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 0 24px;
+  text-align: center;
+  background: rgba(0, 0, 0, 0.28);
+  pointer-events: auto;
+  cursor: wait;
+}
+
+.ring {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 3px solid rgba(255, 255, 255, 0.35);
+  border-top-color: #fff;
+  /* animation is set inline in the JSX: `spin` is a global keyframe (index.css)
+     and a CSS module would hash the name, so the ring would never rotate. */
+}
+
+.msg {
+  color: #fff;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.45);
+  line-height: 1.5;
+  word-break: keep-all;
+}
+
+.fail {
+  background: rgba(0, 0, 0, 0.45);
+  cursor: default;
+}
+
+.icon {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  margin-bottom: 6px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.18);
+  color: #fff;
+}
+
+.actions {
+  display: flex;
+  gap: 10px;
+  width: 100%;
+  max-width: 260px;
+  margin-top: 4px;
+  padding: 4px 0;
+}
+
+.btn {
+  position: relative;
+  flex: 1;
+  height: 36px;
+  padding: 0 8px;
+  border-radius: var(--radius-md);
+  font-family: inherit;
+  font-size: var(--fs-caption);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+/* 44px hit area around the 36px visual */
+.btn::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -5px;
+  bottom: -5px;
+}
+
+.back {
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  background: transparent;
+  color: #fff;
+  font-weight: var(--fw-medium);
+}
+
+.retry {
+  border: 0;
+  background: #fff;
+  color: #000;
+  font-weight: var(--fw-semibold);
+}

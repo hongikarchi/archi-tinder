@@ -1,96 +1,40 @@
 /*
- * BoardDetailPage.module.css — owner-row underline, action-button
- * hover/press states.
- *
- * UI-CONSISTENCY-B Phase 3a: the hero (full-bleed cover + its own 44px glass
- * back/share buttons) is gone — chrome is now PageBackButton /
- * PageTopControls / PageLogoHeader + a plain FloatingIconButton share
- * (see BoardDetailPage.jsx). `.heroBtn`/`.copied` (hero-only glass button
- * skin) are retired with it. `.ownerRow`/`.ownerName` and the reaction
- * button states carry over, restyled to plain (non-photo) colors + DESIGN.md
- * §8.1/§8.2 button chrome, motion tokens instead of literal ms.
+ * BoardDetailPage.module.css — scroll container of the report-less board page.
+ * Scrollbar = persona-report card "style B", verbatim from
+ * components/BoardSocialCard.module.css (.detail) — off-scale hex kept identical.
  */
-
-/* Owner row — name underlines on row hover (parent-hover-affects-child, method #4). */
-.ownerRow:hover .ownerName {
-  text-decoration: underline;
+.scroll {
+  --sb-thumb: #d0d7de;
+  --sb-thumb-hover: #8c959f;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
 }
-
-/* Action row — buttons share one row, each flex:1 so the row spans the full
-   column width (left edge aligned with the title above it). At very narrow
-   widths two full-width Korean-labelled buttons no longer fit side by side,
-   so this wraps to one button per line instead of clipping/shrinking. */
-.actionRow {
-  display: flex;
-  gap: 8px;
+:global([data-theme="github-dark"]) .scroll,
+:global([data-theme="synthwave-84"]) .scroll {
+  --sb-thumb: #3b434d;
+  --sb-thumb-hover: #636e7b;
 }
-@media (max-width: 360px) {
-  .actionRow {
-    flex-wrap: wrap;
-  }
-  .actionRow > * {
-    flex: 1 1 100%;
-  }
+.scroll::-webkit-scrollbar {
+  width: 10px;
 }
-
-/* Primary CTA — DESIGN.md §8.1 (flat accent, radius md, click-moment glow). */
-.ctaPrimary {
-  background: var(--accent-1);
-  color: #fff;
-  border: 0;
-  border-radius: var(--radius-md);
-  font-family: inherit;
-  transition: transform var(--motion-normal) var(--motion-ease),
-              background-color var(--motion-normal) var(--motion-ease),
-              box-shadow var(--motion-slow) var(--motion-ease-out);
+.scroll::-webkit-scrollbar-track {
+  background: transparent;
+  margin: 56px 0 18px;
 }
-.ctaPrimary:hover:not(:disabled) {
-  transform: scale(1.02);
+.scroll::-webkit-scrollbar-thumb {
+  min-height: 48px;
+  background: var(--sb-thumb);
+  background-clip: padding-box;
+  border: 2px solid transparent;
+  border-radius: 999px;
 }
-.ctaPrimary:active:not(:disabled) {
-  transform: scale(0.98);
-  box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent-1) 28%, transparent);
-  transition: transform var(--motion-normal) var(--motion-ease), box-shadow 0s;
+.scroll::-webkit-scrollbar-thumb:hover {
+  background: var(--sb-thumb-hover);
+  background-clip: padding-box;
 }
-
-/* Secondary button — DESIGN.md §8.2 (surface/border). `.reacted` = the
-   "already loved" state (accent border/text, still a secondary button).
-   `.editModeActive` = the Edit-Board toggle's pressed/"Cancel" look. */
-.ctaSecondary {
-  background: var(--color-surface);
-  color: var(--color-text);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  font-family: inherit;
-  transition: transform var(--motion-normal) var(--motion-ease),
-              background var(--motion-normal) var(--motion-ease),
-              color var(--motion-normal) var(--motion-ease),
-              border-color var(--motion-normal) var(--motion-ease);
-}
-.ctaSecondary:hover:not(:disabled) {
-  transform: scale(1.02);
-}
-.ctaSecondary:active:not(:disabled) {
-  transform: scale(0.98);
-}
-.ctaSecondary.reacted {
-  color: var(--accent-1);
-  border-color: var(--accent-1);
-}
-.ctaSecondary.editModeActive {
-  background: var(--color-surface-2);
-  color: var(--color-text-dim);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .ctaPrimary,
-  .ctaSecondary {
-    transition: none;
-  }
-  .ctaPrimary:hover:not(:disabled),
-  .ctaPrimary:active:not(:disabled),
-  .ctaSecondary:hover:not(:disabled),
-  .ctaSecondary:active:not(:disabled) {
-    transform: none;
+@supports not selector(::-webkit-scrollbar) {
+  .scroll {
+    scrollbar-width: thin;
+    scrollbar-color: var(--sb-thumb) transparent;
   }
 }

@@ -1,15 +1,19 @@
 """Per-worker pre-warm (PERF-MISC-1 item c).
 
 First-request spikes measured locally: corpus tag stats ~2 s cold, axis vocab
-load made the first parse-query 8.4 s. Each gunicorn worker is a fresh process
+load made the first search request 8.4 s. Each gunicorn worker is a fresh process
 (no --preload), so every worker pays those once. ``run_prewarm`` pays them at
 boot instead, off the request path.
 
 Wired from ``backend/gunicorn.conf.py`` (``post_worker_init`` -> the app is
 loaded, we are inside the worker process) which calls ``start_prewarm_thread``.
-It is NOT an AppConfig.ready() hook on purpose: ready() also runs for
+It is NOT a general AppConfig.ready() hook on purpose: ready() also runs for
 ``collectstatic`` (Railway buildCommand), every manage.py command and pytest's
-django.setup(), none of which should open DB connections.
+django.setup(), none of which should open DB connections. The single narrow
+exception is local dev: ``RecommendationConfig.ready`` calls ``start_prewarm_thread``
+only when ``sys.argv`` has ``runserver`` AND the process is the serving one
+(``RUN_MAIN=true`` autoreloader child, or ``--noreload``), because Windows dev has
+no gunicorn hook and would otherwise never build the discovery pool.
 
 Guarantees:
 - Never raises (every step has its own try/except; one failing step does not
@@ -32,7 +36,7 @@ logger = logging.getLogger('apps.recommendation')
 
 def _step_imports():
     """Import the heavy modules request handlers import lazily: the whole URLconf
-    (views -> engine -> sklearn/numpy, services, parse_query)."""
+    (views -> engine -> sklearn/numpy, services)."""
     import importlib
     importlib.import_module(settings.ROOT_URLCONF)
     importlib.import_module('apps.recommendation.engine')   # sklearn.cluster / silhouette
@@ -41,7 +45,7 @@ def _step_imports():
 
 def _step_axis_vocab():
     from apps.recommendation import services
-    services.get_axis_vocab()  # parse_query's vocab prompt block + snap-to-vocab
+    services.get_axis_vocab()  # live axis vocabulary (cached 24h)
 
 
 def _step_corpus_tag_df():
@@ -66,12 +70,25 @@ def _step_llm_clients():
         services._get_gemini_client()  # image path is Gemini-pinned regardless of provider
 
 
+def _step_tag_sets():
+    from apps.recommendation.taste_start import matching
+    matching.warm_tag_sets()  # taste-start matching snapshot + vocabulary tag sets
+
+
+def _step_discovery_pool():
+    from apps.recommendation import discovery_pool
+    if not discovery_pool._refresh():  # build_pool swallows errors and returns None
+        raise RuntimeError('discovery pool build returned nothing')
+
+
 _STEPS = (
     ('imports', _step_imports),
     ('axis_vocab', _step_axis_vocab),
     ('corpus_tag_df', _step_corpus_tag_df),
     ('random_pool', _step_random_pool),
     ('llm_clients', _step_llm_clients),
+    ('tag_sets', _step_tag_sets),
+    ('discovery_pool', _step_discovery_pool),
 )
 
 

@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# No image leaves this PC in a test: a push to ECR would be a call to AWS.
+case "$*" in
+'buildx build '*) [[ -f ${!#}/Dockerfile.aws && ! -e ${!#}/.env ]] || { echo "docker: ${!#} is no clean copy of backend/"; exit 1; } ;;
+esac
+echo "docker $*" >>"$HOME/docker.log"   # $HOME is the test's own folder

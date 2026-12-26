@@ -2,6 +2,7 @@
 views.py -- apps/contests
 
   GET /api/v1/contests/       -- published, not past submission deadline, soonest first (cap 100)
+      ?include_closed=1         -- then published past-deadline rows, latest closed first (cap 50)
   GET /api/v1/contests/<id>/  -- detail; opens past-deadline rows; hidden/pending -> 404
 
   POST   /api/v1/contests/<id>/interest/       -- 201 new / 200 existing {interest_count, interested}
@@ -24,6 +25,7 @@ from .models import Contest, ContestInterest
 from .serializers import ContestSerializer
 
 _LIST_CAP = 100
+_CLOSED_CAP = 50
 
 
 def _with_interested(qs, user):
@@ -41,12 +43,21 @@ class ContestListView(APIView):
 
     def get(self, request):
         now = timezone.now()
-        qs = (
-            _with_interested(Contest.objects, request.user)
-            .filter(status=Contest.STATUS_PUBLISHED, submission_deadline__gte=now)
+        published = _with_interested(Contest.objects, request.user).filter(
+            status=Contest.STATUS_PUBLISHED,
+        )
+        rows = list(
+            published.filter(submission_deadline__gte=now)
             .order_by('submission_deadline', 'id')[:_LIST_CAP]
         )
-        data = ContestSerializer(qs, many=True, context={'now': now}).data
+        # Closed rows are a separate batch with their own cap, appended after the
+        # open ones (the open list stays exactly as without the param).
+        if request.query_params.get('include_closed') == '1':
+            rows += list(
+                published.filter(submission_deadline__lt=now)
+                .order_by('-submission_deadline', '-id')[:_CLOSED_CAP]
+            )
+        data = ContestSerializer(rows, many=True, context={'now': now}).data
         return Response({'results': data})
 
 

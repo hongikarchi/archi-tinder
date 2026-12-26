@@ -5,11 +5,11 @@ from .views import (
     TokenRefreshView, MeView, LogoutView, DevLoginView,
     UserProfileDetailView, UserProfileSelfUpdateView, AvatarUploadView,
     GuestLoginView, GuestPromoteView,
-    LikedBuildingsView,
     # AUTH-LOGIN-1: handle+password + email-link
     RegisterView, PasswordLoginView, SetPasswordView, LinkEmailView,
     # LOGIN-ONBOARD-1: unified ID check
     CheckHandleView,
+    OnboardingView,
     # SETTINGS-POLISH-1: public role-list metadata
     RolesView,
     # Personality assessment + discovery opt-in
@@ -32,6 +32,7 @@ urlpatterns = [
     path('auth/social/kakao/',       KakaoLoginView.as_view()),
     path('auth/social/naver/',       NaverLoginView.as_view()),
     path('auth/token/refresh/',      TokenRefreshView.as_view()),
+    path('auth/onboarding/',         OnboardingView.as_view(), name='auth-onboarding'),
     path('auth/me/',                 MeView.as_view()),
     path('auth/logout/',             LogoutView.as_view()),
     # Phase 13 PROF2 — UserProfile endpoints
@@ -40,8 +41,6 @@ urlpatterns = [
     path('users/me/', UserProfileSelfUpdateView.as_view(), name='user-profile-self-update'),
     path('users/me/avatar/', AvatarUploadView.as_view(), name='user-avatar-upload'),
     path('users/<int:user_id>/', UserProfileDetailView.as_view(), name='user-profile-detail'),
-    # SNS-LIKED-PROJECTS — Discovery right-swipe liked buildings
-    path('liked-buildings/', LikedBuildingsView.as_view(), name='liked-buildings'),
     # SETTINGS-POLISH-1: public metadata (AllowAny — login page needs it pre-auth)
     path('meta/roles/', RolesView.as_view(), name='meta-roles'),
     # Personality assessment + discovery

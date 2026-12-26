@@ -23,69 +23,76 @@
 window.PROJECT_STATE = {
   meta: {
     name: 'ArchiTinder — Make Web',
-    updatedAt: '2026-10-07 01:46 KST',
-    head: 'a642a4a',
-    branch: 'feature/claude-docs-restructure-S5',
+    updatedAt: '2026-12-23 22:18 KST',
+    head: 'd1a028f',
+    branch: 'feature/sns-contest-tabs-ui',
   },
   done: [
     {
-      id: 'PR #358',
-      title: 'docs(layout): S4 — docs/decisions + docs/archive + docs/README; shipped plans archived; citations retargeted',
-      completedAt: '2026-10-07',
-      prs: [358],
+      id: 'PR #522',
+      title: 'feat(contests): apply_start_at + published_at, include_closed list param',
+      completedAt: '2026-12-23',
+      prs: [522],
       note: '',
     },
     {
-      id: 'PR #357',
-      title: 'docs(algorithm): S3 — algorithm.md = design intent; hyperparameter table generated from code',
-      completedAt: '2026-10-07',
-      prs: [357],
+      id: 'PR #521',
+      title: 'feat(tabbar): search tab first; land on /search after login',
+      completedAt: '2026-12-23',
+      prs: [521],
       note: '',
     },
     {
-      id: 'PR #356',
-      title: 'chore(codex): S2b — Codex harness follows Claude copies, frozen tree removed, git guard ported',
-      completedAt: '2026-10-07',
-      prs: [356],
+      id: 'PR #520',
+      title: 'fix(contests): reminder copy follows real days left; upsert publish-pair guard',
+      completedAt: '2026-12-17',
+      prs: [520],
       note: '',
     },
     {
-      id: 'PR #355',
-      title: 'docs(harness): S2a — AGENTS.md shared rulebook, thin CLAUDE.md, nested path rules, harness dedupe',
-      completedAt: '2026-10-07',
-      prs: [355],
+      id: 'PR #519',
+      title: 'perf(cardpass): faster promote/swipe, accurate report pipeline, safer exit paths',
+      completedAt: '2026-12-13',
+      prs: [519],
       note: '',
     },
     {
-      id: 'PR #354',
-      title: 'docs(runbooks): S1 — single deploy + local-setup runbooks, pointers everywhere',
-      completedAt: '2026-10-07',
-      prs: [354],
+      id: 'PR #513',
+      title: 'feat(admin): open admin gate on local DEBUG server',
+      completedAt: '2026-11-28',
+      prs: [513],
       note: '',
     },
     {
-      id: 'PR #352',
-      title: 'fix(MOBILE-FIX-2): 탭바 글래스·라벨·접힘 + 프로필/계정 정리',
-      completedAt: '2026-10-06',
-      prs: [352],
+      id: 'PR #512',
+      title: 'security(social): throttle GET follow status (60/min per user)',
+      completedAt: '2026-11-28',
+      prs: [512],
       note: '',
     },
     {
-      id: 'PR #350',
-      title: 'feat(ADMIN-DASH-2a): admin external services panel — status / account / cost',
-      completedAt: '2026-10-06',
-      prs: [350],
+      id: 'PR #511',
+      title: 'fix(messaging): /messages redirect when flag off; share profile follow-status read',
+      completedAt: '2026-11-28',
+      prs: [511],
       note: '',
     },
     {
-      id: 'PR #348',
-      title: 'feat(ADMIN-DASH-1): admin dashboard PR1 — gate + deploy/migration/CI/flag/stats',
-      completedAt: '2026-10-06',
-      prs: [348],
+      id: 'PR #510',
+      title: 'fix(messaging): per-user block seq; unread skips legacy system rows',
+      completedAt: '2026-11-28',
+      prs: [510],
       note: '',
     },
   ],
-  now: [],
+  now: [
+    {
+      id: '#perf(discovery): first entry ~9s — deci',
+      title: 'perf(discovery): first entry ~9s — decide app start page (Taste vs Discovery)',
+      note: 'From team meeting 2026-11-22 (item 1).',
+      issue: 508,
+    },
+  ],
   next: {
     xhigh: [
       {
@@ -97,6 +104,30 @@ window.PROJECT_STATE = {
     ],
     high: [
       {
+        id: 'CARD-PASS-1',
+        title: '카드 패스 속도·정확도 개선',
+        note: '탐색 → 검색 → 리포트 흐름과 이탈 경로의 속도, 정확도, 화면을 개선했다. 상세: docs/research/2026-12-12-card-pass-architecture.md',
+        issue: 515,
+      },
+      {
+        id: '#perf(discovery): first entry ~9s — deci',
+        title: 'perf(discovery): first entry ~9s — decide app start page (Taste vs Discovery)',
+        note: 'From team meeting 2026-11-22 (item 1).',
+        issue: 508,
+      },
+      {
+        id: '#PERF: measure taste-start tag matching ',
+        title: 'PERF: measure taste-start tag matching full scan before deploy',
+        note: 'Before the next develop->main deploy: matching.py evaluates every tag expr (incl. `~*` on visual_description) over all publishable rows on each recognize / cards / session create / pool refresh. Run tools/perf bench + prod_bench against Neon; if p95 is poor, pre-filter with OR…',
+        issue: 440,
+      },
+      {
+        id: 'TASTE-FEEDBACK-2',
+        title: '신고 테이블 운영 DB 적용',
+        note: 'feedback app migration (backend/apps/feedback/migrations/0001_initial.py, tables feedback_card_report / feedback_query_report) is applied locally only. Apply to production with `make migrate-prod` before the TASTE-FEEDBACK-1 code (#432) is deployed — otherwise the report endpo…',
+        issue: 433,
+      },
+      {
         id: 'BACK-RECOMMEND-1',
         title: 'Project 두번째 세션이 이전 taste를 모름',
         note: 'Same Project can host multiple `AnalysisSession` rows (user comes back, "Resume" or new swipe round on the same Project — second session is created fresh while `Project.liked_ids` / `disliked_ids` / `saved_ids` carry forward as the persistent accumulator). Today the new sessio…',
@@ -107,30 +138,6 @@ window.PROJECT_STATE = {
         title: '"Aha(취향 포착)" 주장 미검증 — 측정 하네스 부재 (hypothesis-grade)',
         note: '_출처: 2026-07-06 4-agent 정적분석 종합(`.claude/plans/algo-speed-accuracy-analysis.md`, 2026-08-05 stale-정리 때 삭제 — speed 파트는 #266-#269/#283 등으로 대부분 해소, accuracy 파트만 여기로 이관)._',
         issue: 367,
-      },
-      {
-        id: 'FRONT-DESIGN-A1',
-        title: '디자인 정합성 기계적 스윕 (hex→토큰 + hover 핵 제거)',
-        note: '_디자인 4단계 이니셔티브(B1→A1→B2→A2, `.claude/plans/design-clever-valley.md`)의 A1. B1은 2026-08-15 완료(## Done)._',
-        issue: 366,
-      },
-      {
-        id: 'INFRA-TOKEN-1',
-        title: '--color-success 토큰 신설 (4테마) + #34d399 전환',
-        note: '_A1-HEX-R2 이연(2026-08-15): share-copied 등 success green을 accent-2로 바꾸면 의미 파괴(보라). tokens.css 4테마에 success green 추가 후 `BoardDetailPage.jsx:416` `#34d399` 전환 + DESIGN.md §1 동기화._',
-        issue: 365,
-      },
-      {
-        id: 'FRONT-UX-14',
-        title: '스와이프 모션 + 갤러리 UX 5종 (user 지적 2026-08-15, 원인 전부 확정)',
-        note: '_스와이프 경로 — feature workflow 필수. `lib/tinderCard.js`는 vendored fork(PR #295)라 물리 상수 자유 튜닝 가능._',
-        issue: 364,
-      },
-      {
-        id: 'DEPLOY-BLOCKER-1',
-        title: 'develop→main 배포 전 필수 정리 (#333 / #334, 2026-09-26 merge 결정)',
-        note: '_user 결정: 개발 단계라 develop에는 먼저 합치고, 실서비스 배포 전에 반드시 처리. 다음 deploy PR 전에 이 항목 확인._',
-        issue: 363,
       },
       {
         id: 'FULL-BOARD-FLOW-1',
@@ -152,6 +159,108 @@ window.PROJECT_STATE = {
       },
     ],
     medium: [
+      {
+        id: 'CARD-PASS-4',
+        title: '배포 후 스와이프 속도 측정',
+        note: '로컬 서버 처리 중앙값 0.75초 (대부분 DB 왕복). 배포 후 운영의 SessionEvent timing_breakdown으로 p50/p95를 확인한다. 느린 쪽이 1초를 넘으면 후보 임베딩 선적재부터 검토.',
+        issue: 518,
+      },
+      {
+        id: 'CARD-PASS-3',
+        title: '저장 전 보드와 게스트 한도 결정',
+        note: '좋아요가 있는 저장 전 보드는 더 이상 자동 삭제되지 않는다. 게스트 보드 3개 한도에 포함되므로 (session_service.py) 유지할지 결정 필요. 관련: #389',
+        issue: 517,
+      },
+      {
+        id: 'CARD-PASS-2',
+        title: '카드 패스 남은 버그',
+        note: '안내 카드로 리포트에 갔다가 /swipe로 돌아오면 카드가 화면 밖에 남음 (SwipePage.tsx)',
+        issue: 516,
+      },
+      {
+        id: '#feat(report): pre-set Korean building d',
+        title: 'feat(report): pre-set Korean building data in DB for persona report',
+        note: 'From team meeting 2026-11-22 (item 2).',
+        issue: 509,
+      },
+      {
+        id: '#DESIGN-REVIEW-1: mobile UI/UX design re',
+        title: 'DESIGN-REVIEW-1: mobile UI/UX design review + upgrade (impeccable + emil skills)',
+        note: 'Epic. Mobile (390px) design review of frontend, then batched fixes. Plan: `.claude/plans/design-review.md` (branch `feature/claude-design-review`).',
+        issue: 503,
+      },
+      {
+        id: '#perf(discovery): pool rebuild backoff +',
+        title: 'perf(discovery): pool rebuild backoff + shared pool across gunicorn workers',
+        note: 'discovery_pool (#494):',
+        issue: 498,
+      },
+      {
+        id: '#security(recommendation): set NUM_PROXI',
+        title: 'security(recommendation): set NUM_PROXIES so anon throttles key on real client IP',
+        note: '#483 opened anonymous reads (recommendations, recommended_architects 30/min). No NUM_PROXIES in settings -> DRF keys anon callers on raw X-Forwarded-For: rotatable (unlimited buckets) or one shared proxy bucket. Set NUM_PROXIES for Railway edge, verify with two clients.',
+        issue: 490,
+      },
+      {
+        id: '#infra(contests): schedule send_contest_',
+        title: 'infra(contests): schedule send_contest_deadline_reminders daily cron',
+        note: 'Command landed in #487 but nothing runs it. Needs Railway cron service: `python manage.py send_contest_deadline_reminders` daily 00:00 UTC (09:00 KST). After deploy: `--dry-run` on prod first. Prereq: migrate notifications 0002 before code.',
+        issue: 489,
+      },
+      {
+        id: 'FULL-AUTH-5',
+        title: 'ID 대소문자 중복·이름 일치 DB 규칙',
+        note: 'Follow-up of FULL-AUTH-4 (#455). Add functional unique index on Lower(handle) + CheckConstraint handle = display_name OR handle IS NULL (migration). Before: user runs read-only prod audit (divergent rows, null handles, reserved handles e.g. \'user\' produced by old suggest_handl…',
+        issue: 457,
+      },
+      {
+        id: 'FRONT-UX-18',
+        title: '건물 상세 정보 이름표 한국어',
+        note: 'Flow QA (#452) issue 9. Building detail info labels ARCHITECT/YEAR/PROGRAM/STYLE/MATERIAL/LOCATION are hardcoded English on ko UI (pages/BuildingDetailPage*); liked empty-state copy still says \'Discovery에서 …\' (locales swipeToSave / swipeToSaveInline). Values (Museum, concrete)…',
+        issue: 456,
+      },
+      {
+        id: 'INFRA-QA-1',
+        title: '전체 흐름 캡처 검수 문서',
+        note: 'Flow QA doc: Playwright capture of every screen (iPhone 13 viewport, dev-login, localhost 5174/8001) + debug overlay shots + per-step API timing -> HTML doc published as artifact, republished each fix round.',
+        issue: 452,
+      },
+      {
+        id: 'FULL-REPORT-UI-2',
+        title: 'discovery 임시 보드 이름 변경 부작용',
+        note: '리포트 생성 시 discovery_ 임시 보드 이름이 리포트 제목으로 바뀌면, 진행 중이던 discovery 세션에서 이어서 스와이프할 때 get_discovery_draft(discovery_feed.py:121)가 None을 돌려 views/discovery.py:264가 새 임시 보드를 만들어 좋아요가 두 보드로 나뉠 수 있음. 정상 흐름(promote 시 sessionStorage의 discovery_draft_id 삭제)에서는 발생하지 않는 드문 경로. 조치: 활성 draft면 이름…',
+        issue: 446,
+      },
+      {
+        id: 'FULL-AUTH-3',
+        title: '비밀번호·게스트 경로 제거 + is_guest 컬럼 삭제',
+        note: 'Deferred from FULL-AUTH-2 (plan radiant-mapping-rivest): delete Register/PasswordLogin/SetPassword/GuestLogin/GuestPromote/LinkEmail/Naver views + merge.py, remove is_guest caps (profile likes, projects, discovery, session_service, messaging, admin), drop UserProfile.is_guest…',
+        issue: 443,
+      },
+      {
+        id: 'TASTE-FEEDBACK-4',
+        title: '결정 문서 \'탭=다음 카드\' 갱신',
+        note: 'TASTE-FEEDBACK-1 changed the taste-start card stack: tap now opens SwipeCard-style detail (+ gallery flip); prev/next is drag ±40px or ←/→ only. docs/decisions/2026-10-11-taste-start-redesign.md §2 still says 탭 = 다음. Update the decision doc (owner edit). Also new: ! report but…',
+        issue: 435,
+      },
+      {
+        id: 'BACK-CONTEST-3',
+        title: '공모전을 사람이 넣어야만 목록이 참',
+        note: 'Phase 2 수집기(설계만 확정). 게이트: 위비티 약관·robots 확인 보고 후 진행. 후보 수집(키워드 필터) → 공식 페이지 LLM 추출 + 근거 문장 → 교차검증(hidden) → 주최처 필터(pending) → Railway cron, 수집 로그. §6. 미결: Railway 플랜 cron 가용 여부, 운영용 JSON 임포트 커맨드.',
+        issue: 418,
+      },
+      {
+        id: 'FULL-CONTEST-1',
+        title: '공모전 상세에 실제 관심 등록자가 안 보임',
+        note: '`GET contests/<id>/interested/`(진단 완료 + discovery_opt_in, 본인·차단 제외, 성향 벡터) + 추천 섹션 재개(`utils/teamFit.js` 재사용, 0명이면 숨김). §4-2, D10.',
+        issue: 417,
+      },
+      {
+        id: 'FULL-MESSAGING-4',
+        title: 'account deletion cascades other participant\'s history + report evidence',
+        note: 'From #343 review. Conversation/ContactRequest/Block FK CASCADE on UserProfile → deleting one account deletes the OTHER participant\'s conversation history. `Report.reporter` CASCADE → reporter deletion destroys moderation evidence. `Message.sender` is SET_NULL (ok). Decide rete…',
+        issue: 412,
+      },
       {
         id: 'FRONT-LAYOUT-1',
         title: 'Desktop wide-screen 레이아웃 어색함',
@@ -213,30 +322,6 @@ window.PROJECT_STATE = {
         issue: 384,
       },
       {
-        id: 'SNS-PERSONA-AXIS-1',
-        title: 'persona 프롬프트에 axis_scores + 언어설정 미반영 (#232 유실 작업)',
-        note: 'PR #232(`feature/sns-persona-description-axis`, 2026-06-18, collaborator)가 CI red로 CLOSED-미머지 후 유실 — `generation.py` persona description 프롬프트에 `axis_scores` + 사용자 언어설정을 반영하는 작업(+68/-12, generation.py + views/reports.py). 2026-08-06 브랜치 정리 전수검사에서 발견: 현재 develop `generation.py`에…',
-        issue: 383,
-      },
-      {
-        id: 'FRONT-LOGINKEY-1',
-        title: '로그인 키보드 진행 지원',
-        note: 'choice/consent 두 카드가 SwipeGestureFrame 드래그 전용이라 키보드 사용자는 계정 생성 자체가 불가(포커스 가능 컨트롤 0개). 나머지 폼 단계(credentials/returning/profile)는 이미 form onSubmit + native button 완비. 후보: `useKeyboardSwipe` 훅 재사용(ArrowLeft/Right) + 텍스트 입력 포커스 중 오발동 guard. 2026-09-06 유저 결정으로 보류 — 인터랙션 디자인 선행 필요.',
-        issue: 382,
-      },
-      {
-        id: 'FRONT-PEOPLE-I18N-1',
-        title: 'PeopleDiscoveryPage 페이지 크롬 i18n',
-        note: '카드 내부(PersonCard 등)는 FRONT-FUNC-CHECK-1에서 i18n 완료됐으나 페이지 크롬이 하드코딩 한국어로 남음: 제목 "사람 발견", 프리셋 필터 칩(전체/영감 주는 사람/정반대 성향), 빈상태·에러·진단유도 문구, 관심 토스트. locales.js peoplePage.* namespace 신설 + useTranslation 배선.',
-        issue: 381,
-      },
-      {
-        id: 'FRONT-DESIGN-C2',
-        title: '디자인 포트 잔여 결정 4건 + 스타일 델타 21곳',
-        note: 'FRONT-DESIGN-C(#321) 후속. 결정 대기: 저장/북마크 amber(`#fbbf24`) 대응 토큰 부재(accent-3는 라이트에서 갈색이라 부적합 — 상태 토큰 계열 신설 필요); 모달 backdrop 0.4 vs scrim 0.65(DESIGN.md §1.4/§8.10 모순 해소); UserProfile 떠있는 뒤로가기 목적지(`/user/me`는 TabBar 루트); appearance 칩 radius 10px(토큰 스케일 밖, 공용 .chip). 로그인 첫카드 "10~15…',
-        issue: 380,
-      },
-      {
         id: 'BACK-RECOMMEND-9',
         title: '태그 가중치 방식 잔재 삭제 확정',
         note: '_`services/axis_scores.py` 주석 처리된 태그 가중치 코드, `TagAxisWeight` 모델·표, `fixtures/tag_axis_weights.json`, 마이그레이션 0033 데이터. 사용자 확정 시 코드 삭제 + 표 삭제 마이그레이션._',
@@ -267,24 +352,6 @@ window.PROJECT_STATE = {
         issue: 375,
       },
       {
-        id: 'BACK-VOCAB-2',
-        title: '재료 어휘 timber vs wood 불일치',
-        note: '검색 해석이 재료를 `timber`로 내는데 DB는 `wood` 8,544 / `timber` 2,625 — 목재 검색이 후보 대부분을 놓침. 어휘 정규화(동의어 매핑) 필요. 출처: Jev PoC 검증 2026-09-30 (`docs/research/perf-baseline-2026-09-30.md` §4d).',
-        issue: 374,
-      },
-      {
-        id: 'PERF-RESULT-1',
-        title: '결과 조회 458KB 전송 병목',
-        note: '세션 결과 buildings 쿼리가 `embedding::text`까지 가져와 ~458KB 전송(서버 실행 1.5ms, 나머지 전송). 임베딩은 캐시/바이너리로, 카드 컬럼만 선택. 기준값 `docs/research/perf-baseline-2026-09-30.md` §3.',
-        issue: 373,
-      },
-      {
-        id: 'FULL-MESSAGING-2',
-        title: '새로고침하면 차단 해제를 못 함',
-        note: '차단 상태를 읽는 API가 없어 프론트가 세션 메모리(`components/messaging/blockedUsers.js`)로만 기억 → 새로고침/재로그인 후 ⋯ 메뉴가 \'차단\'으로 돌아가 UI에서 해제 불가. `contact-requests/status/` 응답에 `blocked_by_me` 추가(차단당한 쪽 비노출) 후 프론트 초기값으로 사용. FULL-MESSAGING-1 Deferred.',
-        issue: 372,
-      },
-      {
         id: 'FRONT-IMG-TELEMETRY-1',
         title: '카드 이미지 실패 원인 호스트별 집계',
         note: '`/api/v1/telemetry/image-load/` 실패 이벤트(100% 수집)를 호스트별(archdaily/dezeen/divisare/imgix…)로 묶어 실패율·지연 확인 → 외부 핫링크 차단 비중 판단, 필요 시 R2 미러링 검토. MOBILE-FIX-1 Deferred.',
@@ -302,13 +369,133 @@ window.PROJECT_STATE = {
         note: '2단계 호스팅·LLM 상태/계정/비용(Railway/Vercel/Neon/CF R2/OpenAI/Gemini/HF; 로그인 방식은 메모) → 3단계 신고 처리·작품 검수·계정 정지/삭제(PIPA)·동의 이력(typed-confirm + audit) → 4단계 실시간 API 성능(ServerTimingMiddleware→Redis) + 제품 지표 설계. 계획: ADMIN-DASH-1 plan "Later PRs".',
         issue: 369,
       },
+      {
+        id: 'DEPLOY-BLOCKER-1',
+        title: 'develop→main 배포 전 필수 정리 (#333 / #334, 2026-09-26 merge 결정)',
+        note: '_user 결정: 개발 단계라 develop에는 먼저 합치고, 실서비스 배포 전에 반드시 처리. 다음 deploy PR 전에 이 항목 확인._',
+        issue: 363,
+      },
     ],
     low: [
       {
-        id: 'INFRA-QUEUE-1',
-        title: 'corpus_rank telemetry 꺼져있음',
-        note: 'Bookmark telemetry used to compute `corpus_rank` synchronously (O(corpus_size) scan). PR #79 turned it off (`rank_corpus = None` + TODO in `swipe.py ProjectBookmarkView`). `engine.compute_corpus_rank()` still implemented (pgvector ROW_NUMBER); tests lock the None placeholder.…',
-        issue: 406,
+        id: '#fix(messaging): follow-model leftovers ',
+        title: 'fix(messaging): follow-model leftovers — phantom unread, open/follow block races, status throttle',
+        note: 'Follow-ups from #505 review (2026-11-22):',
+        issue: 506,
+      },
+      {
+        id: '#test(discovery): retarget create_discov',
+        title: 'test(discovery): retarget create_discovery_draft patch to discovery_feed',
+        note: 'tests/test_is_temp_lifecycle.py:185 patches apps.recommendation.views.discovery.create_discovery_draft, but view now calls get_or_create_recent_discovery_draft -> discovery_feed.create_discovery_draft; patch is dead (test still passes on status != 403). Retarget to apps.recomm…',
+        issue: 499,
+      },
+      {
+        id: '#fix(messaging): small gaps after messag',
+        title: 'fix(messaging): small gaps after messages tab + block status',
+        note: '/messages with MESSAGING flag OFF renders blank page inside MainLayout (stale bookmark). Redirect once features loaded. (#486)',
+        issue: 493,
+      },
+      {
+        id: '#fix(report): guard post-commit diagnost',
+        title: 'fix(report): guard post-commit diagnostic re-read in ProjectReportGenerateView',
+        note: '#484 added liked_now re-read + log after report commit, outside try/except. Transient DB error -> 500 for an already-saved report; client may regenerate (extra LLM call). Wrap re-read + log in try/except Exception.',
+        issue: 492,
+      },
+      {
+        id: '#fix(recommendation): uniform 404 for no',
+        title: 'fix(recommendation): uniform 404 for non-owner private/temp board recommendations',
+        note: 'ProjectRecommendationsView returns 403 to authenticated non-owners of private/temp boards but 404 for anon/unknown ids; RecommendedArchitectsView is uniform 404. Lets a logged-in account tell private from nonexistent. Align to 404.',
+        issue: 491,
+      },
+      {
+        id: 'FULL-REPORT-UI-5',
+        title: '추천 사무소 보조 줄 정보',
+        note: '추천 사무소 행의 보조 줄이 첫 건물 이름. 목업은 위치·전문 분야인데 RecommendedArchitectsView 응답에 해당 필드 없음. 백엔드 필드 추가 필요. 또한 백엔드 pytest(test_report_owner_only, test_project_recommendations, test_report_staleness)와 Railway NUM_PROXIES 확인 미완.',
+        issue: 482,
+      },
+      {
+        id: '#algo: legacy liked_building_ids pinned ',
+        title: 'algo: legacy liked_building_ids pinned to newest end of 50-like taste window',
+        note: 'Found in #465 review (design concern, algorithm owner call).',
+        issue: 472,
+      },
+      {
+        id: '#fix: expose Retry-After via CORS so 429',
+        title: 'fix: expose Retry-After via CORS so 429 backoff honors server',
+        note: 'Found in #465 review. `frontend/src/api/core.js:166` reads `Retry-After` on 429 to back off, but API is cross-origin (Vercel -> Railway, local 5174 -> 8001) and `backend/config/settings.py` `CORS_EXPOSE_HEADERS = [\'server-timing\']`. Browser hides header -> client always uses f…',
+        issue: 471,
+      },
+      {
+        id: 'FRONT-TABBAR-MODAL-1',
+        title: 'TabBar unreachable while a modal is open (design decision)',
+        note: 'While a modal or overlay is open (e.g. `WorkDetailModal`, `SaveBoardModal`), the bottom TabBar',
+        issue: 464,
+      },
+      {
+        id: 'DB-BOOKMARK-1',
+        title: 'drop dead saved_ids column + bookmark telemetry (after code removal ships)',
+        note: 'Drop the dead bookmark storage from the database after the code stops using it.',
+        issue: 463,
+      },
+      {
+        id: 'FRONT-UX-19',
+        title: '상단 버튼 바탕 띠 다른 화면 적용',
+        note: 'Follow-up of FRONT-UX-17 (#454). PageTopControls got opt-in \'band\' prop (only TasteStartPage uses it). Candidates where content scrolls under the transparent fixed top controls: UserProfilePage, BoardDetailPage, Settings screens, PeopleDiscoveryPage, BuildingDetailPage, compet…',
+        issue: 459,
+      },
+      {
+        id: 'INFRA-QA-2',
+        title: '흐름 캡처 전용 계정·WebKit·성능 회차',
+        note: 'Follow-up of INFRA-QA-1 (#452). (1) Dedicated QA account: each run adds a swipe board to TestUser (57 boards on dev); (2) WebKit run needs \'python -m playwright install webkit\' (~70MB, user approval); (3) --perf run (CPU 4x, longtasks) when nobody demos on 5174; (4) scenario 2…',
+        issue: 458,
+      },
+      {
+        id: 'FULL-REPORT-UI-2',
+        title: 'image regenerate retry can pay twice (job-scoped marker)',
+        note: 'Follow-up from #449 review (finding F13, low).',
+        issue: 451,
+      },
+      {
+        id: 'FULL-REPORT-UI-3',
+        title: '리포트 재생성 판단 마이너 보강',
+        note: '#445 리뷰 minor 모음. (1) App.jsx ~646: 임시 보드 첫 generateReport 응답을 못 받은 뒤 다음 완료 때 getProject를 건너뛰어 캐시된 리포트가 유지될 수 있음 → likesSinceResume>0 또는 resume된 세션이면 조회. (2) App.jsx ~691: 서버가 캐시 리포트를 돌려줄 때도 이름 갱신용 GET이 나감 → generating일 때만. (3) BoardDetailPage.handleToggleVisibility: 공개/비공개 칩…',
+        issue: 447,
+      },
+      {
+        id: 'INFRA-APPTEST-1',
+        title: 'app-test 문서 dev-login 응답 코드 수정',
+        note: 'app-test preflight expects POST /api/v1/auth/dev-login/ with no body to return 400; it returns 403 (Invalid secret). Spec drift in .claude/agents/app-test.md, not a code defect (seen twice during TASTE-FEEDBACK-1 app-test).',
+        issue: 436,
+      },
+      {
+        id: 'TASTE-FEEDBACK-3',
+        title: 'explain_tag SQL 대조 테스트 실행 경로',
+        note: 'backend/apps/feedback/tests/test_explain_tag.py parity test (explain_tag vs matching._tag_expr against real Postgres) is skipped unless FEEDBACK_PARITY_DSN is set, so it never runs in make test-local/CI. Wire it to the existing test DB or document how to run it.',
+        issue: 434,
+      },
+      {
+        id: '#Dead backend code already on develop (n',
+        title: 'Dead backend code already on develop (no non-test callers)',
+        note: 'Found while cleaning up `feature/algo-taste-start` (2026-10-13). These backend functions have no callers outside tests already on `develop` — not caused by the taste-start work. Found with an AST-based reachability scan of `backend/apps/recommendation` (framework entry points…',
+        issue: 430,
+      },
+      {
+        id: '#Unreachable features: code exists but n',
+        title: 'Unreachable features: code exists but no entry point in the app',
+        note: 'Found while testing `feature/algo-taste-start` (2026-10-12). These features have code but no entry point in the app (no route link, no import, or no frontend caller). Decide per item: delete, or wire up. Do it on a separate branch.',
+        issue: 429,
+      },
+      {
+        id: 'INFRA-TRACKING-1',
+        title: 'Project 보드 생성됨: 문서 2곳 갱신',
+        note: 'GitHub Project board created 2026-10-11: https://github.com/users/hongikarchi/projects/1',
+        issue: 427,
+      },
+      {
+        id: 'TEST-MESSAGING-PG',
+        title: 'messaging tests run on SQLite only',
+        note: 'From #343 review. `backend/apps/messaging/tests/conftest.py` forces SQLite in-memory. Partial unique index `uniq_pending_contact_request`, CheckConstraints, `select_for_update`, and the IntegrityError dup-race branch in `ContactRequestCreateView.post` never run against Postgre…',
+        issue: 413,
       },
       {
         id: 'BACK-EXTERNAL-1',
@@ -321,12 +508,6 @@ window.PROJECT_STATE = {
         title: 'Profile-tab 사무소/유저 추천 endpoint 없음',
         note: 'Re-scoped 2026-05-14 (REC1 already shipped as Push S3). REC2 (firm) + REC3 (user) target a single composite endpoint `GET /api/v1/recommendations/profile/` returning `{offices: [...], users: [...]}` for a Profile-tab button.',
         issue: 404,
-      },
-      {
-        id: 'FRONT-AUTH-1',
-        title: 'LoginPage에 Kakao/Naver 버튼 없음',
-        note: 'Backend Kakao + Naver implementation shipped: `apps/accounts/views/auth.py` KakaoLoginView + NaverLoginView, `apps/accounts/urls.py` `auth/social/kakao/` + `auth/social/naver/`, provider choices. Frontend `LoginPage.jsx` currently has Google button only (2026-06-28 grep: kakao…',
-        issue: 403,
       },
       {
         id: 'FRONT-UX-6',
@@ -377,69 +558,87 @@ window.PROJECT_STATE = {
         issue: 395,
       },
       {
-        id: 'FRONT-UX-15',
-        title: '메시지 시트 닫으면 포커스 사라짐',
-        note: 'Esc/닫기 후 `document.activeElement`가 body — 호출한 메시지 pill / 관심 있어요 버튼으로 포커스 복귀 필요 (portal Modal). 접근성 minor, FULL-MESSAGING-1 app-test.',
-        issue: 394,
+        id: 'SNS-PERSONA-AXIS-1',
+        title: 'persona 프롬프트에 axis_scores + 언어설정 미반영 (#232 유실 작업)',
+        note: 'PR #232(`feature/sns-persona-description-axis`, 2026-06-18, collaborator)가 CI red로 CLOSED-미머지 후 유실 — `generation.py` persona description 프롬프트에 `axis_scores` + 사용자 언어설정을 반영하는 작업(+68/-12, generation.py + views/reports.py). 2026-08-06 브랜치 정리 전수검사에서 발견: 현재 develop `generation.py`에…',
+        issue: 383,
+      },
+      {
+        id: 'FRONT-DESIGN-C2',
+        title: '디자인 포트 잔여 결정 4건 + 스타일 델타 21곳',
+        note: 'FRONT-DESIGN-C(#321) 후속. 결정 대기: 저장/북마크 amber(`#fbbf24`) 대응 토큰 부재(accent-3는 라이트에서 갈색이라 부적합 — 상태 토큰 계열 신설 필요); 모달 backdrop 0.4 vs scrim 0.65(DESIGN.md §1.4/§8.10 모순 해소); UserProfile 떠있는 뒤로가기 목적지(`/user/me`는 TabBar 루트); appearance 칩 radius 10px(토큰 스케일 밖, 공용 .chip). 로그인 첫카드 "10~15…',
+        issue: 380,
+      },
+      {
+        id: 'PERF-RESULT-1',
+        title: '결과 조회 458KB 전송 병목',
+        note: '세션 결과 buildings 쿼리가 `embedding::text`까지 가져와 ~458KB 전송(서버 실행 1.5ms, 나머지 전송). 임베딩은 캐시/바이너리로, 카드 컬럼만 선택. 기준값 `docs/research/perf-baseline-2026-09-30.md` §3.',
+        issue: 373,
+      },
+      {
+        id: 'INFRA-TOKEN-1',
+        title: '--color-success 토큰 신설 (4테마) + #34d399 전환',
+        note: '_A1-HEX-R2 이연(2026-08-15): share-copied 등 success green을 accent-2로 바꾸면 의미 파괴(보라). tokens.css 4테마에 success green 추가 후 `BoardDetailPage.jsx:416` `#34d399` 전환 + DESIGN.md §1 동기화._',
+        issue: 365,
       },
     ],
   },
   prs: [
     {
-      number: 358,
-      title: 'docs(layout): S4 — docs/decisions + docs/archive + docs/README; shipped plans archived; citations retargeted',
-      mergedAt: '2026-10-06T16:41:32Z',
-      mergedAtKST: '2026-10-07 01:41 KST',
-      sha: 'a642a4a',
+      number: 522,
+      title: 'feat(contests): apply_start_at + published_at, include_closed list param',
+      mergedAt: '2026-12-23T12:57:11Z',
+      mergedAtKST: '2026-12-23 21:57 KST',
+      sha: 'd1a028f',
     },
     {
-      number: 357,
-      title: 'docs(algorithm): S3 — algorithm.md = design intent; hyperparameter table generated from code',
-      mergedAt: '2026-10-06T16:32:36Z',
-      mergedAtKST: '2026-10-07 01:32 KST',
-      sha: '50474aa',
+      number: 521,
+      title: 'feat(tabbar): search tab first; land on /search after login',
+      mergedAt: '2026-12-23T11:06:28Z',
+      mergedAtKST: '2026-12-23 20:06 KST',
+      sha: 'ca9a473',
     },
     {
-      number: 356,
-      title: 'chore(codex): S2b — Codex harness follows Claude copies, frozen tree removed, git guard ported',
-      mergedAt: '2026-10-06T16:22:26Z',
-      mergedAtKST: '2026-10-07 01:22 KST',
-      sha: 'a9e23f8',
+      number: 520,
+      title: 'fix(contests): reminder copy follows real days left; upsert publish-pair guard',
+      mergedAt: '2026-12-17T11:09:02Z',
+      mergedAtKST: '2026-12-17 20:09 KST',
+      sha: '6ec46e1',
     },
     {
-      number: 355,
-      title: 'docs(harness): S2a — AGENTS.md shared rulebook, thin CLAUDE.md, nested path rules, harness dedupe',
-      mergedAt: '2026-10-06T16:13:13Z',
-      mergedAtKST: '2026-10-07 01:13 KST',
-      sha: '35e3676',
+      number: 519,
+      title: 'perf(cardpass): faster promote/swipe, accurate report pipeline, safer exit paths',
+      mergedAt: '2026-12-13T04:20:59Z',
+      mergedAtKST: '2026-12-13 13:20 KST',
+      sha: '871fd97',
     },
     {
-      number: 354,
-      title: 'docs(runbooks): S1 — single deploy + local-setup runbooks, pointers everywhere',
-      mergedAt: '2026-10-06T15:59:24Z',
-      mergedAtKST: '2026-10-07 00:59 KST',
-      sha: 'e1377c2',
+      number: 513,
+      title: 'feat(admin): open admin gate on local DEBUG server',
+      mergedAt: '2026-11-27T23:50:39Z',
+      mergedAtKST: '2026-11-28 08:50 KST',
+      sha: '3a3c123',
     },
     {
-      number: 352,
-      title: 'fix(MOBILE-FIX-2): 탭바 글래스·라벨·접힘 + 프로필/계정 정리',
-      mergedAt: '2026-10-06T13:23:05Z',
-      mergedAtKST: '2026-10-06 22:23 KST',
-      sha: '2b43bc9',
+      number: 512,
+      title: 'security(social): throttle GET follow status (60/min per user)',
+      mergedAt: '2026-11-27T23:22:28Z',
+      mergedAtKST: '2026-11-28 08:22 KST',
+      sha: '124f6a0',
     },
     {
-      number: 350,
-      title: 'feat(ADMIN-DASH-2a): admin external services panel — status / account / cost',
-      mergedAt: '2026-10-06T12:14:48Z',
-      mergedAtKST: '2026-10-06 21:14 KST',
-      sha: '04f166a',
+      number: 511,
+      title: 'fix(messaging): /messages redirect when flag off; share profile follow-status read',
+      mergedAt: '2026-11-27T23:24:04Z',
+      mergedAtKST: '2026-11-28 08:24 KST',
+      sha: '91000f9',
     },
     {
-      number: 348,
-      title: 'feat(ADMIN-DASH-1): admin dashboard PR1 — gate + deploy/migration/CI/flag/stats',
-      mergedAt: '2026-10-06T09:05:35Z',
-      mergedAtKST: '2026-10-06 18:05 KST',
-      sha: '3284e70',
+      number: 510,
+      title: 'fix(messaging): per-user block seq; unread skips legacy system rows',
+      mergedAt: '2026-11-27T23:22:55Z',
+      mergedAtKST: '2026-11-28 08:22 KST',
+      sha: '68a5c31',
     },
   ],
   agents: [
@@ -602,6 +801,14 @@ window.PROJECT_STATE = {
       role: '워크플로 스킬 흡수 플랜',
     },
     {
+      path: '.claude/plans/design-review.md',
+      role: '',
+    },
+    {
+      path: '.claude/plans/persona-report-redesign.md',
+      role: '',
+    },
+    {
       path: '.claude/rules/delegation.md',
       role: 'Claude 전용 경로 규칙: backend/frontend 수정은 위임',
     },
@@ -706,6 +913,10 @@ window.PROJECT_STATE = {
       role: '빌드 태스크 설정',
     },
     {
+      path: 'PRODUCT.md',
+      role: '',
+    },
+    {
       path: 'README.md',
       role: '프로젝트 안내 문서',
     },
@@ -754,8 +965,24 @@ window.PROJECT_STATE = {
       role: 'JWT 유저 캐시 인증',
     },
     {
+      path: 'backend/apps/accounts/identity.py',
+      role: '',
+    },
+    {
       path: 'backend/apps/accounts/jwt_serializers.py',
       role: 'JWT 토큰 직렬화기',
+    },
+    {
+      path: 'backend/apps/accounts/management/__init__.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/accounts/management/commands/__init__.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/accounts/management/commands/resync_identity.py',
+      role: '',
     },
     {
       path: 'backend/apps/accounts/merge.py',
@@ -854,6 +1081,10 @@ window.PROJECT_STATE = {
       role: '',
     },
     {
+      path: 'backend/apps/accounts/tests/test_guest_handle_retry.py',
+      role: '',
+    },
+    {
       path: 'backend/apps/accounts/tests/test_guest_role_affiliation.py',
       role: '게스트 역할/소속 테스트',
     },
@@ -864,10 +1095,6 @@ window.PROJECT_STATE = {
     {
       path: 'backend/apps/accounts/tests/test_language.py',
       role: '언어 설정 필드 테스트',
-    },
-    {
-      path: 'backend/apps/accounts/tests/test_liked_buildings.py',
-      role: '좋아요 건물 테스트',
     },
     {
       path: 'backend/apps/accounts/tests/test_merge_cap.py',
@@ -886,6 +1113,10 @@ window.PROJECT_STATE = {
       role: 'UserProfile Phase13 테스트',
     },
     {
+      path: 'backend/apps/accounts/tests/test_profile_boards_deferred.py',
+      role: '',
+    },
+    {
       path: 'backend/apps/accounts/tests/test_profile_role_affiliation.py',
       role: '프로필 역할/소속 필드 테스트',
     },
@@ -894,8 +1125,16 @@ window.PROJECT_STATE = {
       role: '핸들 & 알림 설정 테스트',
     },
     {
+      path: 'backend/apps/accounts/tests/test_social_signup.py',
+      role: '',
+    },
+    {
       path: 'backend/apps/accounts/tests/test_theme_font.py',
       role: '테마·폰트 설정 테스트',
+    },
+    {
+      path: 'backend/apps/accounts/tests/test_unified_identity.py',
+      role: '',
     },
     {
       path: 'backend/apps/accounts/tests/test_userserializer.py',
@@ -939,6 +1178,10 @@ window.PROJECT_STATE = {
     },
     {
       path: 'backend/apps/admin_dashboard/audit.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/admin_dashboard/contests_views.py',
       role: '',
     },
     {
@@ -998,6 +1241,10 @@ window.PROJECT_STATE = {
       role: '',
     },
     {
+      path: 'backend/apps/admin_dashboard/tests/test_contests_admin.py',
+      role: '',
+    },
+    {
       path: 'backend/apps/admin_dashboard/tests/test_endpoints.py',
       role: '',
     },
@@ -1026,6 +1273,170 @@ window.PROJECT_STATE = {
       role: '',
     },
     {
+      path: 'backend/apps/contests/__init__.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/contests/apps.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/contests/management/__init__.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/contests/management/commands/__init__.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/contests/management/commands/seed_contests.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/contests/management/commands/send_contest_deadline_reminders.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/contests/migrations/0001_initial.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/contests/migrations/0002_contest_interest_and_url_checks.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/contests/migrations/0003_contest_published_has_source.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/contests/migrations/0004_contest_apply_start_published_at.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/contests/migrations/__init__.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/contests/models.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/contests/serializers.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/contests/signals.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/contests/tests/__init__.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/contests/tests/conftest.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/contests/tests/test_contest_interest.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/contests/tests/test_contest_urls.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/contests/tests/test_contests_api.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/contests/tests/test_deadline_reminders.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/contests/tests/test_migration_0004.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/contests/tests/test_next_deadline_jeongrim.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/contests/tests/test_publish_rule.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/contests/tests/test_published_at.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/contests/tests/test_seed_contests.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/contests/urls.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/contests/validators.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/contests/views.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/feedback/__init__.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/feedback/apps.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/feedback/migrations/0001_initial.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/feedback/migrations/__init__.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/feedback/models.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/feedback/tests/__init__.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/feedback/tests/conftest.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/feedback/tests/test_explain_tag.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/feedback/tests/test_feedback_api.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/feedback/throttling.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/feedback/urls.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/feedback/validation.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/feedback/views.py',
+      role: '',
+    },
+    {
       path: 'backend/apps/messaging/__init__.py',
       role: '',
     },
@@ -1035,6 +1446,10 @@ window.PROJECT_STATE = {
     },
     {
       path: 'backend/apps/messaging/migrations/0001_initial.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/messaging/migrations/0002_follow_replaces_contact_request.py',
       role: '',
     },
     {
@@ -1070,6 +1485,10 @@ window.PROJECT_STATE = {
       role: '',
     },
     {
+      path: 'backend/apps/messaging/tests/test_migration_0002.py',
+      role: '',
+    },
+    {
       path: 'backend/apps/messaging/throttling.py',
       role: '',
     },
@@ -1091,6 +1510,10 @@ window.PROJECT_STATE = {
     },
     {
       path: 'backend/apps/notifications/migrations/0001_initial.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/notifications/migrations/0002_contest_deadline_type.py',
       role: '',
     },
     {
@@ -1220,6 +1643,10 @@ window.PROJECT_STATE = {
     {
       path: 'backend/apps/recommendation/discovery_feed.py',
       role: '발견 피드 청크 빌더 (3단계)',
+    },
+    {
+      path: 'backend/apps/recommendation/discovery_pool.py',
+      role: '',
     },
     {
       path: 'backend/apps/recommendation/engine.py',
@@ -1398,6 +1825,10 @@ window.PROJECT_STATE = {
       role: '마이그 0033: 태그-축 가중치 재조정',
     },
     {
+      path: 'backend/apps/recommendation/migrations/0034_project_visibility_default_public.py',
+      role: '',
+    },
+    {
       path: 'backend/apps/recommendation/migrations/__init__.py',
       role: '마이그레이션 패키지 init',
     },
@@ -1414,6 +1845,14 @@ window.PROJECT_STATE = {
       role: '',
     },
     {
+      path: 'backend/apps/recommendation/report_name.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/recommendation/report_signature.py',
+      role: '',
+    },
+    {
       path: 'backend/apps/recommendation/serializers.py',
       role: 'Project 보드 직렬화기',
     },
@@ -1426,24 +1865,16 @@ window.PROJECT_STATE = {
       role: '취향 축 기준 문장 정의',
     },
     {
-      path: 'backend/apps/recommendation/services/_caches.py',
-      role: 'Gemini·V_initial 캐시 헬퍼',
-    },
-    {
       path: 'backend/apps/recommendation/services/_gemini.py',
       role: 'Gemini 클라이언트·재시도 래퍼',
     },
     {
-      path: 'backend/apps/recommendation/services/_prompts.py',
-      role: '파싱 프롬프트·어휘 상수',
+      path: 'backend/apps/recommendation/services/_pattern_text.py',
+      role: '',
     },
     {
       path: 'backend/apps/recommendation/services/_report_prompts.py',
       role: '리포트 문장 규칙 프롬프트',
-    },
-    {
-      path: 'backend/apps/recommendation/services/_stream.py',
-      role: '',
     },
     {
       path: 'backend/apps/recommendation/services/axis_scores.py',
@@ -1462,8 +1893,8 @@ window.PROJECT_STATE = {
       role: '',
     },
     {
-      path: 'backend/apps/recommendation/services/parse_query.py',
-      role: 'Gemini 쿼리 파싱 서비스',
+      path: 'backend/apps/recommendation/services/promote_prefetch.py',
+      role: '',
     },
     {
       path: 'backend/apps/recommendation/services/rerank.py',
@@ -1483,6 +1914,58 @@ window.PROJECT_STATE = {
     },
     {
       path: 'backend/apps/recommendation/services/vocab.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/recommendation/taste_start/__init__.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/recommendation/taste_start/jev_client.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/recommendation/taste_start/legacy_filters.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/recommendation/taste_start/matching.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/recommendation/taste_start/normalization.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/recommendation/taste_start/questions.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/recommendation/taste_start/recognizer.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/recommendation/taste_start/session_pool.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/recommendation/taste_start/session_selector.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/recommendation/taste_start/swipe_rules.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/recommendation/taste_start/tag_io.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/recommendation/taste_start/vocab.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/recommendation/taste_start/year_rule.py',
       role: '',
     },
     {
@@ -1506,12 +1989,20 @@ window.PROJECT_STATE = {
       role: 'Discovery 좋아요 테스트 (맛 벡터, 캐시)',
     },
     {
+      path: 'backend/apps/recommendation/tests/test_board_name_follow.py',
+      role: '',
+    },
+    {
       path: 'backend/apps/recommendation/tests/test_conversation_history.py',
       role: '대화 이력 지속성 테스트',
     },
     {
       path: 'backend/apps/recommendation/tests/test_discovery.py',
       role: 'Discovery 피드 테스트',
+    },
+    {
+      path: 'backend/apps/recommendation/tests/test_discovery_pool.py',
+      role: '',
     },
     {
       path: 'backend/apps/recommendation/tests/test_inspect.py',
@@ -1534,6 +2025,14 @@ window.PROJECT_STATE = {
       role: 'Phase13 보드 테스트',
     },
     {
+      path: 'backend/apps/recommendation/tests/test_project_recommendations.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/recommendation/tests/test_promote_prefetch.py',
+      role: '',
+    },
+    {
       path: 'backend/apps/recommendation/tests/test_report_cache.py',
       role: '',
     },
@@ -1542,11 +2041,35 @@ window.PROJECT_STATE = {
       role: '',
     },
     {
+      path: 'backend/apps/recommendation/tests/test_report_like_recheck.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/recommendation/tests/test_report_owner_only.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/recommendation/tests/test_report_regen_dedupe.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/recommendation/tests/test_report_staleness.py',
+      role: '',
+    },
+    {
       path: 'backend/apps/recommendation/tests/test_row_to_card.py',
       role: 'row_to_card 변환 테스트',
     },
     {
+      path: 'backend/apps/recommendation/tests/test_runserver_prewarm.py',
+      role: '',
+    },
+    {
       path: 'backend/apps/recommendation/tests/test_session_metrics_report.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/recommendation/tests/test_swipe_save_fields.py',
       role: '',
     },
     {
@@ -1556,6 +2079,46 @@ window.PROJECT_STATE = {
     {
       path: 'backend/apps/recommendation/tests/test_taste_facts.py',
       role: '취향 사실 계산 테스트',
+    },
+    {
+      path: 'backend/apps/recommendation/tests/test_taste_legacy_filters.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/recommendation/tests/test_taste_session_pool.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/recommendation/tests/test_taste_start_matching.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/recommendation/tests/test_taste_start_tags.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/recommendation/tests/test_taste_start_trust_boundary.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/recommendation/tests/test_taste_v2_ensure.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/recommendation/tests/test_taste_v2_selector.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/recommendation/tests/test_taste_v2_session.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/recommendation/tests/test_taste_v2_swipe.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/recommendation/tests/test_taste_v2_swipe_unit.py',
+      role: '',
     },
     {
       path: 'backend/apps/recommendation/tests/test_throttles.py',
@@ -1602,16 +2165,16 @@ window.PROJECT_STATE = {
       role: '페르소나 리포트 뷰',
     },
     {
-      path: 'backend/apps/recommendation/views/search.py',
-      role: '쿼리 파싱 검색 뷰',
-    },
-    {
       path: 'backend/apps/recommendation/views/sessions.py',
       role: '분석 세션 뷰',
     },
     {
       path: 'backend/apps/recommendation/views/swipe.py',
       role: '스와이프 처리 뷰',
+    },
+    {
+      path: 'backend/apps/recommendation/views/taste_start.py',
+      role: '',
     },
     {
       path: 'backend/apps/recommendation/views/telemetry.py',
@@ -1666,6 +2229,10 @@ window.PROJECT_STATE = {
       role: '',
     },
     {
+      path: 'backend/apps/social/migrations/0008_userfollow.py',
+      role: '',
+    },
+    {
       path: 'backend/apps/social/migrations/__init__.py',
       role: '패키지 init',
     },
@@ -1674,8 +2241,12 @@ window.PROJECT_STATE = {
       role: '팔로우/리액션 모델',
     },
     {
-      path: 'backend/apps/social/serializers.py',
-      role: 'social 직렬화기 재노출',
+      path: 'backend/apps/social/permissions.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/social/services.py',
+      role: '',
     },
     {
       path: 'backend/apps/social/tests/__init__.py',
@@ -1686,11 +2257,27 @@ window.PROJECT_STATE = {
       role: 'social 테스트 픽스처',
     },
     {
+      path: 'backend/apps/social/tests/test_board_feed.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/social/tests/test_follow.py',
+      role: '유저 팔로우 테스트',
+    },
+    {
+      path: 'backend/apps/social/tests/test_people_temp_boards.py',
+      role: '',
+    },
+    {
       path: 'backend/apps/social/tests/test_reaction.py',
       role: '프로젝트 리액션 테스트',
     },
     {
       path: 'backend/apps/social/tests/test_seed_discovery.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/social/throttling.py',
       role: '',
     },
     {
@@ -1700,6 +2287,14 @@ window.PROJECT_STATE = {
     {
       path: 'backend/apps/social/views.py',
       role: '팔로우/리액션 뷰',
+    },
+    {
+      path: 'backend/apps/social/views_follow.py',
+      role: '',
+    },
+    {
+      path: 'backend/apps/social/views_liked.py',
+      role: '',
     },
     {
       path: 'backend/apps/social/views_people.py',
@@ -1838,24 +2433,12 @@ window.PROJECT_STATE = {
       role: '인증 테스트',
     },
     {
-      path: 'backend/tests/test_back_llm1_required_slate.py',
-      role: 'LLM 필수 슬레이트 테스트',
-    },
-    {
       path: 'backend/tests/test_board_detail_perf.py',
       role: '보드 상세 성능 테스트',
     },
     {
-      path: 'backend/tests/test_bookmark.py',
-      role: '북마크 테스트',
-    },
-    {
       path: 'backend/tests/test_cache_backend.py',
       role: '캐시 백엔드 테스트',
-    },
-    {
-      path: 'backend/tests/test_chat_phase.py',
-      role: '채팅 단계 테스트',
     },
     {
       path: 'backend/tests/test_confidence.py',
@@ -1884,6 +2467,10 @@ window.PROJECT_STATE = {
     {
       path: 'backend/tests/test_dpp_overfetch.py',
       role: 'DPP 오버페치 테스트',
+    },
+    {
+      path: 'backend/tests/test_embedding_binary_and_pool_swr.py',
+      role: '',
     },
     {
       path: 'backend/tests/test_engine_filter_hard_constraint.py',
@@ -1938,18 +2525,6 @@ window.PROJECT_STATE = {
       role: 'IMP10 텔레메트리 테스트',
     },
     {
-      path: 'backend/tests/test_imp5_context_caching.py',
-      role: 'IMP5 컨텍스트 캐싱 테스트',
-    },
-    {
-      path: 'backend/tests/test_imp6_late_binding_plumbing.py',
-      role: 'IMP6 지연 바인딩 테스트',
-    },
-    {
-      path: 'backend/tests/test_imp6_stage_decouple.py',
-      role: 'IMP6 스테이지 분리 테스트',
-    },
-    {
       path: 'backend/tests/test_imp7_pool_cache.py',
       role: 'IMP7 풀 캐시 테스트',
     },
@@ -1970,28 +2545,12 @@ window.PROJECT_STATE = {
       role: 'JWT 리프레시 블랙리스트 테스트',
     },
     {
-      path: 'backend/tests/test_language_directive.py',
-      role: 'parse_query 언어 지시자 테스트',
-    },
-    {
       path: 'backend/tests/test_llm_search_rank1.py',
       role: '',
     },
     {
-      path: 'backend/tests/test_m1_clarification_cap.py',
-      role: 'M1 질문 카드 상한 테스트',
-    },
-    {
-      path: 'backend/tests/test_m4_clarification_telemetry.py',
-      role: 'M4 질문 카드 텔레메트리 테스트',
-    },
-    {
       path: 'backend/tests/test_migrations_legacy_entries.py',
       role: '레거시 마이그레이션 항목 테스트',
-    },
-    {
-      path: 'backend/tests/test_perf_search_stream.py',
-      role: '',
     },
     {
       path: 'backend/tests/test_prewarm.py',
@@ -2054,7 +2613,7 @@ window.PROJECT_STATE = {
       role: '',
     },
     {
-      path: 'backend/tests/test_taste_calibration.py',
+      path: 'backend/tests/test_swipe_roundtrips.py',
       role: '',
     },
     {
@@ -2114,8 +2673,24 @@ window.PROJECT_STATE = {
       role: 'DB 교체 대응 기록 (보관, 2026-05 완료)',
     },
     {
+      path: 'docs/archive/task-done-2026-04-to-10.md',
+      role: 'Task.md 완료 이력 동결 (2026-04~10-06, Issues 이전 전)',
+    },
+    {
       path: 'docs/database-schema.md',
       role: 'DB 스키마 문서',
+    },
+    {
+      path: 'docs/db-data-quality-handoff.md',
+      role: '',
+    },
+    {
+      path: 'docs/db-fixes/material_group_map.csv',
+      role: '',
+    },
+    {
+      path: 'docs/db-fixes/material_group_rules.py',
+      role: '',
     },
     {
       path: 'docs/db-index-handoff.md',
@@ -2135,6 +2710,26 @@ window.PROJECT_STATE = {
     },
     {
       path: 'docs/decisions/2026-10-02-contact-messaging-design.md',
+      role: '',
+    },
+    {
+      path: 'docs/decisions/2026-10-09-contest-real-data.md',
+      role: '',
+    },
+    {
+      path: 'docs/decisions/2026-10-11-taste-start-redesign.md',
+      role: '',
+    },
+    {
+      path: 'docs/decisions/2026-10-22-persona-report-redesign.md',
+      role: '',
+    },
+    {
+      path: 'docs/decisions/2026-10-25-pattern-paragraph-always.md',
+      role: '',
+    },
+    {
+      path: 'docs/decisions/2026-11-21-follow-model.md',
       role: '',
     },
     {
@@ -2188,6 +2783,10 @@ window.PROJECT_STATE = {
     {
       path: 'docs/research/2026-05-31-swipe-discovery-review.md',
       role: '스와이프 디스커버리 리뷰 기록 (2026-05-31, 전부 반영됨)',
+    },
+    {
+      path: 'docs/research/2026-12-12-card-pass-architecture.md',
+      role: '',
     },
     {
       path: 'docs/research/full-codebase-audit-2026-07-17.md',
@@ -2278,83 +2877,87 @@ window.PROJECT_STATE = {
       role: '파비콘 에셋',
     },
     {
-      path: 'frontend/src/App.jsx',
-      role: '앱 루트 라우팅 컴포넌트',
-    },
-    {
-      path: 'frontend/src/api/admin.js',
+      path: 'frontend/src/App.tsx',
       role: '',
     },
     {
-      path: 'frontend/src/api/architects.js',
-      role: 'architect 추천/프로필/팔로우/saved studios API 래퍼 (#178/#182)',
+      path: 'frontend/src/api/admin.ts',
+      role: '',
     },
     {
-      path: 'frontend/src/api/auth.js',
-      role: '인증 API 클라이언트',
+      path: 'frontend/src/api/architects.ts',
+      role: '',
     },
     {
-      path: 'frontend/src/api/client.js',
-      role: 'API 클라이언트 facade',
+      path: 'frontend/src/api/auth.ts',
+      role: '',
     },
     {
-      path: 'frontend/src/api/core.js',
-      role: 'JWT 토큰·fetch 코어',
+      path: 'frontend/src/api/client.ts',
+      role: '',
     },
     {
-      path: 'frontend/src/api/discovery.js',
-      role: '디스커버리 피드 API 클라이언트',
+      path: 'frontend/src/api/contests.ts',
+      role: '',
+    },
+    {
+      path: 'frontend/src/api/core.ts',
+      role: '',
+    },
+    {
+      path: 'frontend/src/api/discovery.ts',
+      role: '',
+    },
+    {
+      path: 'frontend/src/api/feedback.ts',
+      role: '',
+    },
+    {
+      path: 'frontend/src/api/followStatusInflight.ts',
+      role: '',
     },
     {
       path: 'frontend/src/api/getResult.test.mjs',
       role: '',
     },
     {
-      path: 'frontend/src/api/images.js',
-      role: '이미지 카드 정규화·텔레메트리 헬퍼',
-    },
-    {
       path: 'frontend/src/api/images.test.mjs',
       role: '',
     },
     {
-      path: 'frontend/src/api/inspect.js',
+      path: 'frontend/src/api/images.ts',
       role: '',
     },
     {
-      path: 'frontend/src/api/liked.js',
-      role: '좋아요 건물 API 클라이언트',
-    },
-    {
-      path: 'frontend/src/api/messaging.js',
+      path: 'frontend/src/api/inspect.ts',
       role: '',
     },
     {
-      path: 'frontend/src/api/meta.js',
+      path: 'frontend/src/api/messaging.ts',
       role: '',
     },
     {
-      path: 'frontend/src/api/notifications.js',
+      path: 'frontend/src/api/meta.ts',
       role: '',
     },
     {
-      path: 'frontend/src/api/people.js',
+      path: 'frontend/src/api/notifications.ts',
       role: '',
     },
     {
-      path: 'frontend/src/api/personality.js',
+      path: 'frontend/src/api/people.ts',
       role: '',
     },
     {
-      path: 'frontend/src/api/profiles.js',
-      role: '사무소·유저 프로필 API 클라이언트',
+      path: 'frontend/src/api/personality.ts',
+      role: '',
     },
     {
-      path: 'frontend/src/api/projects.js',
-      role: '프로젝트·보드 CRUD API 클라이언트',
+      path: 'frontend/src/api/profiles.ts',
+      role: '',
     },
     {
-      path: 'frontend/src/api/rightSizeImageUrl.js',
+      path: 'frontend/src/api/projects.ts',
       role: '',
     },
     {
@@ -2362,35 +2965,31 @@ window.PROJECT_STATE = {
       role: '',
     },
     {
-      path: 'frontend/src/api/sessions.js',
-      role: '분석 세션·스와이프 API 클라이언트',
-    },
-    {
-      path: 'frontend/src/api/social.js',
-      role: '팔로우·리액션 소셜 API 클라이언트',
-    },
-    {
-      path: 'frontend/src/api/sse.js',
+      path: 'frontend/src/api/rightSizeImageUrl.ts',
       role: '',
     },
     {
-      path: 'frontend/src/api/sse.test.mjs',
+      path: 'frontend/src/api/sessions.ts',
       role: '',
     },
     {
-      path: 'frontend/src/api/works.js',
+      path: 'frontend/src/api/social.ts',
       role: '',
     },
     {
-      path: 'frontend/src/components/AppearanceSettings.jsx',
-      role: '테마·폰트 설정 UI',
+      path: 'frontend/src/api/taste.ts',
+      role: '',
+    },
+    {
+      path: 'frontend/src/api/works.ts',
+      role: '',
     },
     {
       path: 'frontend/src/components/AppearanceSettings.module.css',
       role: '외관설정 스타일(CSS Module)',
     },
     {
-      path: 'frontend/src/components/AssessmentCard.jsx',
+      path: 'frontend/src/components/AppearanceSettings.tsx',
       role: '',
     },
     {
@@ -2398,7 +2997,19 @@ window.PROJECT_STATE = {
       role: '',
     },
     {
-      path: 'frontend/src/components/Avatar.jsx',
+      path: 'frontend/src/components/AssessmentCard.tsx',
+      role: '',
+    },
+    {
+      path: 'frontend/src/components/Avatar.tsx',
+      role: '',
+    },
+    {
+      path: 'frontend/src/components/BoardSocialCard.module.css',
+      role: '',
+    },
+    {
+      path: 'frontend/src/components/BoardSocialCard.tsx',
       role: '',
     },
     {
@@ -2406,31 +3017,63 @@ window.PROJECT_STATE = {
       role: '버튼 스타일(CSS Module)',
     },
     {
-      path: 'frontend/src/components/CalibrationChat.module.css',
+      path: 'frontend/src/components/CardSkeleton.tsx',
       role: '',
     },
     {
-      path: 'frontend/src/components/CardSkeleton.jsx',
+      path: 'frontend/src/components/ChoiceCard.module.css',
       role: '',
     },
     {
-      path: 'frontend/src/components/DebugOverlay.jsx',
-      role: '세션·스와이프 디버그 오버레이',
-    },
-    {
-      path: 'frontend/src/components/DiscoveryTriggerCard.jsx',
-      role: 'Discovery-Taste 전환 카드',
-    },
-    {
-      path: 'frontend/src/components/EmptyState.jsx',
+      path: 'frontend/src/components/ChoiceCard.tsx',
       role: '',
     },
     {
-      path: 'frontend/src/components/ErrorBoundary.jsx',
-      role: '에러 바운더리 컴포넌트',
+      path: 'frontend/src/components/ConfirmDialog.module.css',
+      role: '',
     },
     {
-      path: 'frontend/src/components/FloatingIconButton.jsx',
+      path: 'frontend/src/components/ConfirmDialog.tsx',
+      role: '',
+    },
+    {
+      path: 'frontend/src/components/DebugOverlay.tsx',
+      role: '',
+    },
+    {
+      path: 'frontend/src/components/DiscoveryCapCard.tsx',
+      role: '',
+    },
+    {
+      path: 'frontend/src/components/DiscoveryPromoteOverlay.module.css',
+      role: '',
+    },
+    {
+      path: 'frontend/src/components/DiscoveryPromoteOverlay.tsx',
+      role: '',
+    },
+    {
+      path: 'frontend/src/components/DiscoveryTriggerCard.tsx',
+      role: '',
+    },
+    {
+      path: 'frontend/src/components/EmptyState.module.css',
+      role: '',
+    },
+    {
+      path: 'frontend/src/components/EmptyState.tsx',
+      role: '',
+    },
+    {
+      path: 'frontend/src/components/ErrorBoundary.tsx',
+      role: '',
+    },
+    {
+      path: 'frontend/src/components/FinishReportButton.module.css',
+      role: '',
+    },
+    {
+      path: 'frontend/src/components/FinishReportButton.tsx',
       role: '',
     },
     {
@@ -2438,19 +3081,31 @@ window.PROJECT_STATE = {
       role: '',
     },
     {
-      path: 'frontend/src/components/GoogleLoginButton.jsx',
-      role: '구글 로그인 버튼',
+      path: 'frontend/src/components/FloatingIconButton.tsx',
+      role: '',
     },
     {
-      path: 'frontend/src/components/GoogleVerifyButton.jsx',
-      role: '구글 계정 인증 버튼',
+      path: 'frontend/src/components/GoogleLoginButton.tsx',
+      role: '',
     },
     {
-      path: 'frontend/src/components/LLMSearchUpdateWrapper.jsx',
-      role: 'LLM 검색 업데이트 모드 래퍼',
+      path: 'frontend/src/components/GoogleVerifyButton.tsx',
+      role: '',
     },
     {
-      path: 'frontend/src/components/Modal.jsx',
+      path: 'frontend/src/components/KakaoLoginButton.module.css',
+      role: '',
+    },
+    {
+      path: 'frontend/src/components/KakaoLoginButton.tsx',
+      role: '',
+    },
+    {
+      path: 'frontend/src/components/LeaveDiscoveryModal.module.css',
+      role: '',
+    },
+    {
+      path: 'frontend/src/components/LeaveDiscoveryModal.tsx',
       role: '',
     },
     {
@@ -2458,23 +3113,27 @@ window.PROJECT_STATE = {
       role: '',
     },
     {
-      path: 'frontend/src/components/PageBackButton.jsx',
+      path: 'frontend/src/components/Modal.tsx',
       role: '',
     },
     {
-      path: 'frontend/src/components/PageLogoHeader.jsx',
+      path: 'frontend/src/components/NotFoundRedirect.tsx',
       role: '',
     },
     {
-      path: 'frontend/src/components/PageShell.jsx',
+      path: 'frontend/src/components/PageBackButton.tsx',
       role: '',
     },
     {
-      path: 'frontend/src/components/PageTitle.jsx',
+      path: 'frontend/src/components/PageLogoHeader.tsx',
       role: '',
     },
     {
-      path: 'frontend/src/components/PageTopControls.jsx',
+      path: 'frontend/src/components/PageShell.tsx',
+      role: '',
+    },
+    {
+      path: 'frontend/src/components/PageTitle.tsx',
       role: '',
     },
     {
@@ -2482,7 +3141,7 @@ window.PROJECT_STATE = {
       role: '',
     },
     {
-      path: 'frontend/src/components/PasswordInput.jsx',
+      path: 'frontend/src/components/PageTopControls.tsx',
       role: '',
     },
     {
@@ -2490,7 +3149,7 @@ window.PROJECT_STATE = {
       role: '',
     },
     {
-      path: 'frontend/src/components/PentagonChart.jsx',
+      path: 'frontend/src/components/PasswordInput.tsx',
       role: '',
     },
     {
@@ -2498,23 +3157,15 @@ window.PROJECT_STATE = {
       role: '',
     },
     {
-      path: 'frontend/src/components/PersonCard.jsx',
+      path: 'frontend/src/components/PentagonChart.tsx',
       role: '',
     },
     {
-      path: 'frontend/src/components/PersonCard.module.css',
+      path: 'frontend/src/components/PersonaReportPage.module.css',
       role: '',
     },
     {
-      path: 'frontend/src/components/PersonaReport.jsx',
-      role: '페르소나 리포트 공용 컴포넌트 (Board/Results 공유, 이미지 저장 버튼)',
-    },
-    {
-      path: 'frontend/src/components/PersonaReport.module.css',
-      role: '',
-    },
-    {
-      path: 'frontend/src/components/PhotoTile.jsx',
+      path: 'frontend/src/components/PersonaReportPage.tsx',
       role: '',
     },
     {
@@ -2522,15 +3173,31 @@ window.PROJECT_STATE = {
       role: '',
     },
     {
-      path: 'frontend/src/components/ProtectedRoute.jsx',
-      role: '인증 보호 라우트 가드',
-    },
-    {
-      path: 'frontend/src/components/RouteFallback.jsx',
+      path: 'frontend/src/components/PhotoTile.tsx',
       role: '',
     },
     {
-      path: 'frontend/src/components/SaveBoardModal.jsx',
+      path: 'frontend/src/components/ProtectedRoute.tsx',
+      role: '',
+    },
+    {
+      path: 'frontend/src/components/ReportReentryBanner.module.css',
+      role: '',
+    },
+    {
+      path: 'frontend/src/components/ReportReentryBanner.tsx',
+      role: '',
+    },
+    {
+      path: 'frontend/src/components/ResultCards.module.css',
+      role: '',
+    },
+    {
+      path: 'frontend/src/components/ResultCards.tsx',
+      role: '',
+    },
+    {
+      path: 'frontend/src/components/RouteFallback.tsx',
       role: '',
     },
     {
@@ -2538,15 +3205,11 @@ window.PROJECT_STATE = {
       role: '',
     },
     {
-      path: 'frontend/src/components/SaveToBoardModal.jsx',
-      role: '보드 저장 모달',
-    },
-    {
-      path: 'frontend/src/components/SectionTitle.jsx',
+      path: 'frontend/src/components/SaveBoardModal.tsx',
       role: '',
     },
     {
-      path: 'frontend/src/components/SegmentedControl.jsx',
+      path: 'frontend/src/components/SectionTitle.tsx',
       role: '',
     },
     {
@@ -2554,11 +3217,11 @@ window.PROJECT_STATE = {
       role: '',
     },
     {
-      path: 'frontend/src/components/Skeleton.jsx',
+      path: 'frontend/src/components/SegmentedControl.tsx',
       role: '',
     },
     {
-      path: 'frontend/src/components/SocialSegment.jsx',
+      path: 'frontend/src/components/Skeleton.tsx',
       role: '',
     },
     {
@@ -2566,7 +3229,7 @@ window.PROJECT_STATE = {
       role: '',
     },
     {
-      path: 'frontend/src/components/StudioCard.jsx',
+      path: 'frontend/src/components/SocialSegment.tsx',
       role: '',
     },
     {
@@ -2574,27 +3237,23 @@ window.PROJECT_STATE = {
       role: '',
     },
     {
-      path: 'frontend/src/components/SurpriseBoardModal.jsx',
-      role: '큐레이션 보드 제안 모달',
-    },
-    {
-      path: 'frontend/src/components/SwipeCard.jsx',
-      role: '스와이프 카드 컴포넌트',
-    },
-    {
-      path: 'frontend/src/components/SwipeDeck.jsx',
+      path: 'frontend/src/components/StudioCard.tsx',
       role: '',
     },
     {
-      path: 'frontend/src/components/SwipeGestureFrame.jsx',
-      role: '공통 swipe 제스처 래퍼',
+      path: 'frontend/src/components/SwipeCard.tsx',
+      role: '',
     },
     {
-      path: 'frontend/src/components/TabBar.jsx',
-      role: '하단 탭바 내비게이션',
+      path: 'frontend/src/components/SwipeDeck.tsx',
+      role: '',
     },
     {
-      path: 'frontend/src/components/Tabs.jsx',
+      path: 'frontend/src/components/SwipeGestureFrame.tsx',
+      role: '',
+    },
+    {
+      path: 'frontend/src/components/TabBar.tsx',
       role: '',
     },
     {
@@ -2602,31 +3261,55 @@ window.PROJECT_STATE = {
       role: '',
     },
     {
-      path: 'frontend/src/components/TasteSpectrum.jsx',
-      role: '취향 스펙트럼 SVG 시각화',
-    },
-    {
-      path: 'frontend/src/components/ThemePreviewCard.jsx',
+      path: 'frontend/src/components/Tabs.tsx',
       role: '',
     },
     {
-      path: 'frontend/src/components/Toggle.jsx',
-      role: '스위치 토글 컴포넌트',
+      path: 'frontend/src/components/TasteCardDetail.tsx',
+      role: '',
+    },
+    {
+      path: 'frontend/src/components/TasteCardGallery.tsx',
+      role: '',
+    },
+    {
+      path: 'frontend/src/components/TasteCardReport.tsx',
+      role: '',
+    },
+    {
+      path: 'frontend/src/components/TasteFeedback.module.css',
+      role: '',
+    },
+    {
+      path: 'frontend/src/components/TasteSpectrum.tsx',
+      role: '',
+    },
+    {
+      path: 'frontend/src/components/ThemePreviewCard.tsx',
+      role: '',
+    },
+    {
+      path: 'frontend/src/components/Toast.module.css',
+      role: '',
+    },
+    {
+      path: 'frontend/src/components/Toast.tsx',
+      role: '',
     },
     {
       path: 'frontend/src/components/Toggle.module.css',
       role: '토글 스타일 (CSS Module)',
     },
     {
-      path: 'frontend/src/components/TutorialPopup.jsx',
-      role: '스와이프 튜토리얼 팝업',
+      path: 'frontend/src/components/Toggle.tsx',
+      role: '',
     },
     {
-      path: 'frontend/src/components/VerifyGateModal.jsx',
-      role: '보드 한도 인증 게이트 모달',
+      path: 'frontend/src/components/TutorialPopup.tsx',
+      role: '',
     },
     {
-      path: 'frontend/src/components/WorkDetailModal.jsx',
+      path: 'frontend/src/components/VerifyGateModal.tsx',
       role: '',
     },
     {
@@ -2634,43 +3317,47 @@ window.PROJECT_STATE = {
       role: '',
     },
     {
-      path: 'frontend/src/components/cardLanguage.js',
+      path: 'frontend/src/components/WorkDetailModal.tsx',
       role: '',
     },
     {
-      path: 'frontend/src/components/cardShell.js',
+      path: 'frontend/src/components/cardLanguage.ts',
       role: '',
     },
     {
-      path: 'frontend/src/components/icons.jsx',
-      role: '공통 stroke 아이콘 세트',
-    },
-    {
-      path: 'frontend/src/components/messaging/ContactCta.jsx',
+      path: 'frontend/src/components/cardShell.ts',
       role: '',
     },
     {
-      path: 'frontend/src/components/messaging/ConversationView.jsx',
+      path: 'frontend/src/components/contests/DeadlineBadge.module.css',
       role: '',
     },
     {
-      path: 'frontend/src/components/messaging/GreetingSheet.jsx',
+      path: 'frontend/src/components/contests/DeadlineBadge.tsx',
       role: '',
     },
     {
-      path: 'frontend/src/components/messaging/InboxView.jsx',
+      path: 'frontend/src/components/contests/PosterLightbox.module.css',
       role: '',
     },
     {
-      path: 'frontend/src/components/messaging/MessageIcon.jsx',
+      path: 'frontend/src/components/contests/PosterLightbox.tsx',
       role: '',
     },
     {
-      path: 'frontend/src/components/messaging/MessagesEntry.jsx',
+      path: 'frontend/src/components/icons.tsx',
       role: '',
     },
     {
-      path: 'frontend/src/components/messaging/MessagesSheet.jsx',
+      path: 'frontend/src/components/messaging/ConversationView.tsx',
+      role: '',
+    },
+    {
+      path: 'frontend/src/components/messaging/FollowCta.tsx',
+      role: '',
+    },
+    {
+      path: 'frontend/src/components/messaging/InboxView.tsx',
       role: '',
     },
     {
@@ -2678,195 +3365,227 @@ window.PROJECT_STATE = {
       role: '',
     },
     {
-      path: 'frontend/src/components/messaging/ReportDialog.jsx',
+      path: 'frontend/src/components/messaging/ReportDialog.tsx',
       role: '',
     },
     {
-      path: 'frontend/src/components/messaging/UserActionsMenu.jsx',
+      path: 'frontend/src/components/messaging/UserActionsMenu.tsx',
       role: '',
     },
     {
-      path: 'frontend/src/components/messaging/blockedUsers.js',
+      path: 'frontend/src/components/messaging/blockedUsers.test.mjs',
       role: '',
     },
     {
-      path: 'frontend/src/components/messaging/messagingUtils.js',
+      path: 'frontend/src/components/messaging/blockedUsers.ts',
       role: '',
     },
     {
-      path: 'frontend/src/components/photoCardShell.js',
+      path: 'frontend/src/components/messaging/messagingUtils.ts',
       role: '',
     },
     {
-      path: 'frontend/src/components/profile/BoardCard.jsx',
-      role: '프로필 보드 플립 카드',
+      path: 'frontend/src/components/photoCardShell.ts',
+      role: '',
     },
     {
       path: 'frontend/src/components/profile/BoardCard.module.css',
       role: '',
     },
     {
-      path: 'frontend/src/components/profile/BusinessCard.jsx',
-      role: '프로필 명함 카드(3D 플립)',
+      path: 'frontend/src/components/profile/BoardCard.tsx',
+      role: '',
     },
     {
-      path: 'frontend/src/components/profile/EditCardForm.jsx',
-      role: '프로필 편집 폼',
+      path: 'frontend/src/components/profile/BusinessCard.tsx',
+      role: '',
     },
     {
       path: 'frontend/src/components/profile/EditCardForm.module.css',
       role: '프로필 편집 폼 스타일',
     },
     {
-      path: 'frontend/src/components/profile/InfoCol.jsx',
-      role: '카드 정보 컬럼 프리미티브',
-    },
-    {
-      path: 'frontend/src/components/profile/ProfileQr.jsx',
+      path: 'frontend/src/components/profile/EditCardForm.tsx',
       role: '',
     },
     {
-      path: 'frontend/src/components/swipeGestureConfig.js',
-      role: 'swipe 제스처 설정 상수',
-    },
-    {
-      path: 'frontend/src/constants/assessmentQuestions.js',
+      path: 'frontend/src/components/profile/InfoCol.tsx',
       role: '',
     },
     {
-      path: 'frontend/src/constants/mockCompetitions.js',
+      path: 'frontend/src/components/profile/ProfileQr.tsx',
       role: '',
     },
     {
-      path: 'frontend/src/constants/personalityTypes.js',
+      path: 'frontend/src/components/promoteError.ts',
       role: '',
     },
     {
-      path: 'frontend/src/constants/roles.js',
+      path: 'frontend/src/components/swipeGestureConfig.ts',
       role: '',
     },
     {
-      path: 'frontend/src/context/LanguageContext.jsx',
-      role: '언어 선택 제공자',
-    },
-    {
-      path: 'frontend/src/context/ThemeContext.jsx',
-      role: '테마·폰트 Provider',
-    },
-    {
-      path: 'frontend/src/context/_languageContext.js',
-      role: '언어 컨텍스트 (원본)',
-    },
-    {
-      path: 'frontend/src/context/_themeContext.js',
-      role: '테마 React context 정의',
-    },
-    {
-      path: 'frontend/src/hooks/useAdminStatus.js',
+      path: 'frontend/src/constants/assessmentQuestions.ts',
       role: '',
     },
     {
-      path: 'frontend/src/hooks/useBoard.js',
-      role: '보드 상세 로딩 훅',
-    },
-    {
-      path: 'frontend/src/hooks/useCardSize.js',
+      path: 'frontend/src/constants/personalityTypes.ts',
       role: '',
     },
     {
-      path: 'frontend/src/hooks/useGoogleEmailVerify.js',
+      path: 'frontend/src/constants/roles.ts',
       role: '',
     },
     {
-      path: 'frontend/src/hooks/useImageTelemetry.js',
-      role: '이미지 로드 텔레메트리 훅',
-    },
-    {
-      path: 'frontend/src/hooks/useKeyboardSwipe.js',
+      path: 'frontend/src/context/LanguageContext.tsx',
       role: '',
     },
     {
-      path: 'frontend/src/hooks/useLanguage.js',
-      role: '언어 선택 훅',
-    },
-    {
-      path: 'frontend/src/hooks/useMessagingFeature.js',
+      path: 'frontend/src/context/ThemeContext.tsx',
       role: '',
     },
     {
-      path: 'frontend/src/hooks/useProjectReactors.js',
-      role: '프로젝트 리액터 페이지네이션 훅',
-    },
-    {
-      path: 'frontend/src/hooks/useReportImageJob.js',
+      path: 'frontend/src/context/_languageContext.ts',
       role: '',
     },
     {
-      path: 'frontend/src/hooks/useResults.js',
-      role: '세션 결과·북마크 훅',
-    },
-    {
-      path: 'frontend/src/hooks/useSwipeOrchestration.js',
+      path: 'frontend/src/context/_themeContext.ts',
       role: '',
     },
     {
-      path: 'frontend/src/hooks/useTheme.js',
-      role: '테마 context 소비 훅',
-    },
-    {
-      path: 'frontend/src/hooks/useUnreadMessages.js',
+      path: 'frontend/src/hooks/useAdminStatus.ts',
       role: '',
     },
     {
-      path: 'frontend/src/hooks/useUnreadNotifications.js',
+      path: 'frontend/src/hooks/useBoard.ts',
       role: '',
     },
     {
-      path: 'frontend/src/hooks/useVisualViewportSheetStyle.js',
+      path: 'frontend/src/hooks/useBoardEdit.ts',
       role: '',
     },
     {
-      path: 'frontend/src/hooks/useWindowSize.js',
+      path: 'frontend/src/hooks/useBoardReaction.ts',
       role: '',
     },
     {
-      path: 'frontend/src/i18n/index.js',
-      role: '번역 훅 (경로 해석)',
+      path: 'frontend/src/hooks/useCardLean.ts',
+      role: '',
     },
     {
-      path: 'frontend/src/i18n/locales.js',
-      role: '번역 사전 (한영)',
+      path: 'frontend/src/hooks/useCardSize.ts',
+      role: '',
+    },
+    {
+      path: 'frontend/src/hooks/useGoogleEmailVerify.ts',
+      role: '',
+    },
+    {
+      path: 'frontend/src/hooks/useImageTelemetry.ts',
+      role: '',
+    },
+    {
+      path: 'frontend/src/hooks/useKeyboardSwipe.ts',
+      role: '',
+    },
+    {
+      path: 'frontend/src/hooks/useLanguage.ts',
+      role: '',
+    },
+    {
+      path: 'frontend/src/hooks/useMessagingFeature.ts',
+      role: '',
+    },
+    {
+      path: 'frontend/src/hooks/useNearViewport.ts',
+      role: '',
+    },
+    {
+      path: 'frontend/src/hooks/useNow.ts',
+      role: '',
+    },
+    {
+      path: 'frontend/src/hooks/useProjectReactors.ts',
+      role: '',
+    },
+    {
+      path: 'frontend/src/hooks/usePublicBoardReport.ts',
+      role: '',
+    },
+    {
+      path: 'frontend/src/hooks/useRegeneration.tsx',
+      role: '',
+    },
+    {
+      path: 'frontend/src/hooks/useReportImageJob.ts',
+      role: '',
+    },
+    {
+      path: 'frontend/src/hooks/useReportJobs.ts',
+      role: '',
+    },
+    {
+      path: 'frontend/src/hooks/useResults.ts',
+      role: '',
+    },
+    {
+      path: 'frontend/src/hooks/useSwipeOrchestration.ts',
+      role: '',
+    },
+    {
+      path: 'frontend/src/hooks/useTheme.ts',
+      role: '',
+    },
+    {
+      path: 'frontend/src/hooks/useUnreadMessages.ts',
+      role: '',
+    },
+    {
+      path: 'frontend/src/hooks/useUnreadNotifications.ts',
+      role: '',
+    },
+    {
+      path: 'frontend/src/hooks/useVisualViewportSheetStyle.ts',
+      role: '',
+    },
+    {
+      path: 'frontend/src/hooks/useWindowSize.ts',
+      role: '',
+    },
+    {
+      path: 'frontend/src/i18n/index.ts',
+      role: '',
+    },
+    {
+      path: 'frontend/src/i18n/locales.ts',
+      role: '',
     },
     {
       path: 'frontend/src/index.css',
       role: '전역 기본 스타일',
     },
     {
-      path: 'frontend/src/layouts/MainLayout.jsx',
-      role: '메인 레이아웃 + TabBar 셸',
-    },
-    {
-      path: 'frontend/src/lazyPages.js',
+      path: 'frontend/src/layouts/MainLayout.tsx',
       role: '',
     },
     {
-      path: 'frontend/src/lib/tinderCard.js',
+      path: 'frontend/src/lazyPages.ts',
       role: '',
     },
     {
-      path: 'frontend/src/main.jsx',
-      role: 'React 앱 진입점',
+      path: 'frontend/src/lib/tinderCard.ts',
+      role: '',
     },
     {
-      path: 'frontend/src/pages/ArchitectProfilePage.jsx',
-      role: 'architect 프로필 페이지 (#182)',
+      path: 'frontend/src/main.tsx',
+      role: '',
     },
     {
       path: 'frontend/src/pages/ArchitectProfilePage.module.css',
       role: 'architect 프로필 페이지 CSS 모듈 (#182)',
     },
     {
-      path: 'frontend/src/pages/AssessmentPage.jsx',
+      path: 'frontend/src/pages/ArchitectProfilePage.tsx',
       role: '',
     },
     {
@@ -2874,31 +3593,31 @@ window.PROJECT_STATE = {
       role: '',
     },
     {
-      path: 'frontend/src/pages/BoardDetailPage.jsx',
-      role: '보드 상세 페이지',
+      path: 'frontend/src/pages/AssessmentPage.tsx',
+      role: '',
     },
     {
       path: 'frontend/src/pages/BoardDetailPage.module.css',
       role: '',
     },
     {
-      path: 'frontend/src/pages/BoardReportPage.jsx',
-      role: '페르소나 리포트 페이지',
+      path: 'frontend/src/pages/BoardDetailPage.tsx',
+      role: '',
     },
     {
-      path: 'frontend/src/pages/BoardReportPage.module.css',
-      role: '리포트 페이지 스타일 (CSS Module)',
+      path: 'frontend/src/pages/BoardReportPage.tsx',
+      role: '',
     },
     {
-      path: 'frontend/src/pages/BuildingDetailPage.jsx',
-      role: '건물 상세 페이지',
+      path: 'frontend/src/pages/BoardRoute.tsx',
+      role: '',
     },
     {
       path: 'frontend/src/pages/BuildingDetailPage.module.css',
       role: '',
     },
     {
-      path: 'frontend/src/pages/CompetitionDetailPage.jsx',
+      path: 'frontend/src/pages/BuildingDetailPage.tsx',
       role: '',
     },
     {
@@ -2906,7 +3625,7 @@ window.PROJECT_STATE = {
       role: '',
     },
     {
-      path: 'frontend/src/pages/CompetitionListPage.jsx',
+      path: 'frontend/src/pages/CompetitionDetailPage.tsx',
       role: '',
     },
     {
@@ -2914,31 +3633,35 @@ window.PROJECT_STATE = {
       role: '',
     },
     {
-      path: 'frontend/src/pages/DiscoveryPage.jsx',
-      role: '디스커버리 스와이프 피드',
-    },
-    {
-      path: 'frontend/src/pages/LLMSearchPage.jsx',
-      role: 'LLM 검색 페이지',
-    },
-    {
-      path: 'frontend/src/pages/LLMSearchPage.module.css',
+      path: 'frontend/src/pages/CompetitionListPage.tsx',
       role: '',
     },
     {
-      path: 'frontend/src/pages/LikedProjectsPage.jsx',
-      role: '좋아요 건물 그리드 페이지',
+      path: 'frontend/src/pages/DiscoveryPage.tsx',
+      role: '',
     },
     {
-      path: 'frontend/src/pages/LoginPage.jsx',
-      role: '게스트 온보딩 로그인 페이지',
+      path: 'frontend/src/pages/KakaoCallbackPage.tsx',
+      role: '',
     },
     {
       path: 'frontend/src/pages/LoginPage.module.css',
       role: '',
     },
     {
-      path: 'frontend/src/pages/PeopleDiscoveryPage.jsx',
+      path: 'frontend/src/pages/LoginPage.tsx',
+      role: '',
+    },
+    {
+      path: 'frontend/src/pages/MessagesPage.module.css',
+      role: '',
+    },
+    {
+      path: 'frontend/src/pages/MessagesPage.tsx',
+      role: '',
+    },
+    {
+      path: 'frontend/src/pages/OnboardingPage.tsx',
       role: '',
     },
     {
@@ -2946,15 +3669,23 @@ window.PROJECT_STATE = {
       role: '',
     },
     {
-      path: 'frontend/src/pages/ResultsPage.jsx',
-      role: '추천 결과 페이지',
+      path: 'frontend/src/pages/PeopleDiscoveryPage.tsx',
+      role: '',
     },
     {
-      path: 'frontend/src/pages/SwipePage.jsx',
-      role: '취향 분석 스와이프 페이지',
+      path: 'frontend/src/pages/ResultsPage.tsx',
+      role: '',
     },
     {
-      path: 'frontend/src/pages/UploadWorkPage.jsx',
+      path: 'frontend/src/pages/SwipePage.tsx',
+      role: '',
+    },
+    {
+      path: 'frontend/src/pages/TasteStartPage.module.css',
+      role: '',
+    },
+    {
+      path: 'frontend/src/pages/TasteStartPage.tsx',
       role: '',
     },
     {
@@ -2962,19 +3693,19 @@ window.PROJECT_STATE = {
       role: '',
     },
     {
-      path: 'frontend/src/pages/UserProfilePage.jsx',
-      role: '유저 프로필 페이지',
+      path: 'frontend/src/pages/UploadWorkPage.tsx',
+      role: '',
     },
     {
       path: 'frontend/src/pages/UserProfilePage.module.css',
       role: '',
     },
     {
-      path: 'frontend/src/pages/admin/AdminGate.jsx',
+      path: 'frontend/src/pages/UserProfilePage.tsx',
       role: '',
     },
     {
-      path: 'frontend/src/pages/admin/AdminPage.jsx',
+      path: 'frontend/src/pages/admin/AdminGate.tsx',
       role: '',
     },
     {
@@ -2982,123 +3713,151 @@ window.PROJECT_STATE = {
       role: '',
     },
     {
-      path: 'frontend/src/pages/admin/AuditSection.jsx',
+      path: 'frontend/src/pages/admin/AdminPage.tsx',
       role: '',
     },
     {
-      path: 'frontend/src/pages/admin/CiSection.jsx',
+      path: 'frontend/src/pages/admin/AuditSection.tsx',
       role: '',
     },
     {
-      path: 'frontend/src/pages/admin/DeploySection.jsx',
+      path: 'frontend/src/pages/admin/CiSection.tsx',
       role: '',
     },
     {
-      path: 'frontend/src/pages/admin/FlagsSection.jsx',
+      path: 'frontend/src/pages/admin/ContestFormModal.tsx',
       role: '',
     },
     {
-      path: 'frontend/src/pages/admin/MigrationSection.jsx',
+      path: 'frontend/src/pages/admin/ContestsSection.module.css',
       role: '',
     },
     {
-      path: 'frontend/src/pages/admin/SectionCard.jsx',
+      path: 'frontend/src/pages/admin/ContestsSection.tsx',
       role: '',
     },
     {
-      path: 'frontend/src/pages/admin/ServicesSection.jsx',
+      path: 'frontend/src/pages/admin/DeploySection.tsx',
       role: '',
     },
     {
-      path: 'frontend/src/pages/admin/StatsSection.jsx',
+      path: 'frontend/src/pages/admin/FlagsSection.tsx',
       role: '',
     },
     {
-      path: 'frontend/src/pages/admin/useAdminSection.js',
+      path: 'frontend/src/pages/admin/MigrationSection.tsx',
       role: '',
     },
     {
-      path: 'frontend/src/pages/boardDetail/ArchitectSection.jsx',
-      role: '보드 상세 architect 추천 섹션 (#178)',
-    },
-    {
-      path: 'frontend/src/pages/boardDetail/ArchitectSection.module.css',
-      role: '보드 상세 architect 섹션 CSS 모듈 (#178)',
-    },
-    {
-      path: 'frontend/src/pages/boardDetail/BoardCover.jsx',
+      path: 'frontend/src/pages/admin/SectionCard.tsx',
       role: '',
     },
     {
-      path: 'frontend/src/pages/boardDetail/BuildingTile.jsx',
-      role: '보드 건물 타일 카드',
+      path: 'frontend/src/pages/admin/ServicesSection.tsx',
+      role: '',
+    },
+    {
+      path: 'frontend/src/pages/admin/StatsSection.tsx',
+      role: '',
+    },
+    {
+      path: 'frontend/src/pages/admin/contestConstants.ts',
+      role: '',
+    },
+    {
+      path: 'frontend/src/pages/admin/contestErrors.ts',
+      role: '',
+    },
+    {
+      path: 'frontend/src/pages/admin/useAdminSection.ts',
+      role: '',
+    },
+    {
+      path: 'frontend/src/pages/boardDetail/BoardCover.module.css',
+      role: '',
+    },
+    {
+      path: 'frontend/src/pages/boardDetail/BoardCover.tsx',
+      role: '',
     },
     {
       path: 'frontend/src/pages/boardDetail/BuildingTile.module.css',
       role: '',
     },
     {
-      path: 'frontend/src/pages/boardDetail/RecommendedTile.jsx',
-      role: '보드 추천 타일 카드',
-    },
-    {
-      path: 'frontend/src/pages/boardDetail/RecommendedTile.module.css',
+      path: 'frontend/src/pages/boardDetail/BuildingTile.tsx',
       role: '',
     },
     {
-      path: 'frontend/src/pages/buildingDetail/ErrorState.jsx',
-      role: '건물 상세 에러 상태',
-    },
-    {
-      path: 'frontend/src/pages/buildingDetail/Header.jsx',
-      role: '건물 상세 헤더 바',
-    },
-    {
-      path: 'frontend/src/pages/buildingDetail/LoadingState.jsx',
-      role: '건물 상세 로딩 상태',
-    },
-    {
-      path: 'frontend/src/pages/buildingDetail/PhotoLightbox.jsx',
+      path: 'frontend/src/pages/boardDetail/CoverIconButton.module.css',
       role: '',
     },
     {
-      path: 'frontend/src/pages/buildingDetail/helpers.js',
-      role: '건물 상세 메타 헬퍼',
+      path: 'frontend/src/pages/boardDetail/CoverIconButton.tsx',
+      role: '',
+    },
+    {
+      path: 'frontend/src/pages/boardDetail/EditActionBar.tsx',
+      role: '',
+    },
+    {
+      path: 'frontend/src/pages/boardReport/BoardReportParts.tsx',
+      role: '',
+    },
+    {
+      path: 'frontend/src/pages/boardReport/boardReport.module.css',
+      role: '',
+    },
+    {
+      path: 'frontend/src/pages/buildingDetail/ErrorState.tsx',
+      role: '',
+    },
+    {
+      path: 'frontend/src/pages/buildingDetail/Header.tsx',
+      role: '',
+    },
+    {
+      path: 'frontend/src/pages/buildingDetail/LoadingState.tsx',
+      role: '',
+    },
+    {
+      path: 'frontend/src/pages/buildingDetail/PhotoLightbox.tsx',
+      role: '',
+    },
+    {
+      path: 'frontend/src/pages/buildingDetail/helpers.ts',
+      role: '',
     },
     {
       path: 'frontend/src/pages/dbCheck/DbCheck.module.css',
       role: '',
     },
     {
-      path: 'frontend/src/pages/dbCheck/DbCheckDetailModal.jsx',
+      path: 'frontend/src/pages/dbCheck/DbCheckDetailModal.tsx',
       role: '',
     },
     {
-      path: 'frontend/src/pages/dbCheck/DbCheckPage.jsx',
+      path: 'frontend/src/pages/dbCheck/DbCheckPage.tsx',
       role: '',
     },
     {
-      path: 'frontend/src/pages/dbCheck/DbCheckTile.jsx',
+      path: 'frontend/src/pages/dbCheck/DbCheckTile.tsx',
       role: '',
-    },
-    {
-      path: 'frontend/src/pages/settings/AccountScreen.jsx',
-      role: '계정 관리 설정 화면',
     },
     {
       path: 'frontend/src/pages/settings/AccountScreen.module.css',
       role: '계정 설정 폼 스타일(CSS Module)',
     },
     {
-      path: 'frontend/src/pages/settings/AppearanceScreen.jsx',
-      role: '화면 설정 페이지 (테마·폰트·언어)',
+      path: 'frontend/src/pages/settings/AccountScreen.tsx',
+      role: '',
     },
     {
-      path: 'frontend/src/pages/settings/EditProfileScreen.jsx',
-      role: '프로필 편집 페이지 (이름·직업·소개)',
+      path: 'frontend/src/pages/settings/AppearanceScreen.tsx',
+      role: '',
     },
     {
-      path: 'frontend/src/pages/settings/NotificationInboxScreen.jsx',
+      path: 'frontend/src/pages/settings/EditProfileScreen.tsx',
       role: '',
     },
     {
@@ -3106,43 +3865,67 @@ window.PROJECT_STATE = {
       role: '',
     },
     {
-      path: 'frontend/src/pages/settings/NotificationsScreen.jsx',
-      role: '알림 설정 페이지 (푸시·이메일)',
+      path: 'frontend/src/pages/settings/NotificationInboxScreen.tsx',
+      role: '',
     },
     {
       path: 'frontend/src/pages/settings/NotificationsScreen.module.css',
       role: '알림 설정 화면 스타일(CSS Module)',
     },
     {
-      path: 'frontend/src/pages/settings/SettingsPage.jsx',
-      role: '설정 메인 네비게이션',
+      path: 'frontend/src/pages/settings/NotificationsScreen.tsx',
+      role: '',
     },
     {
       path: 'frontend/src/pages/settings/SettingsPage.module.css',
       role: '설정 목록 레이아웃 스타일(CSS Module)',
     },
     {
-      path: 'frontend/src/pages/userProfile/BoardGrid.jsx',
-      role: '프로필 보드 그리드',
+      path: 'frontend/src/pages/settings/SettingsPage.tsx',
+      role: '',
     },
     {
-      path: 'frontend/src/pages/userProfile/ProfileHero.jsx',
-      role: '유저 프로필 히어로',
+      path: 'frontend/src/pages/userProfile/BoardGrid.tsx',
+      role: '',
     },
     {
       path: 'frontend/src/pages/userProfile/ProfileHero.module.css',
       role: '아바타 업로드 오버레이 스타일',
     },
     {
+      path: 'frontend/src/pages/userProfile/ProfileHero.tsx',
+      role: '',
+    },
+    {
       path: 'frontend/src/tokens.css',
       role: '디자인 토큰 CSS 변수',
     },
     {
-      path: 'frontend/src/utils/appHelpers.js',
-      role: '앱 필터·에러 헬퍼',
+      path: 'frontend/src/types/api.ts',
+      role: '',
     },
     {
-      path: 'frontend/src/utils/assessmentDraft.js',
+      path: 'frontend/src/types/vendor.d.ts',
+      role: '',
+    },
+    {
+      path: 'frontend/src/utils/apiError.test.mjs',
+      role: '',
+    },
+    {
+      path: 'frontend/src/utils/apiError.ts',
+      role: '',
+    },
+    {
+      path: 'frontend/src/utils/appHelpers.ts',
+      role: '',
+    },
+    {
+      path: 'frontend/src/utils/assessmentDirection.test.mjs',
+      role: '',
+    },
+    {
+      path: 'frontend/src/utils/assessmentDirection.ts',
       role: '',
     },
     {
@@ -3150,7 +3933,7 @@ window.PROJECT_STATE = {
       role: '',
     },
     {
-      path: 'frontend/src/utils/axisScores.js',
+      path: 'frontend/src/utils/assessmentDraft.ts',
       role: '',
     },
     {
@@ -3158,23 +3941,95 @@ window.PROJECT_STATE = {
       role: '',
     },
     {
-      path: 'frontend/src/utils/competitionInterest.js',
+      path: 'frontend/src/utils/axisScores.ts',
       role: '',
     },
     {
-      path: 'frontend/src/utils/discoveryGuard.js',
+      path: 'frontend/src/utils/boardCoverTitle.test.mjs',
       role: '',
     },
     {
-      path: 'frontend/src/utils/loginFlow.js',
-      role: '게스트 온보딩 유틸',
+      path: 'frontend/src/utils/boardCoverTitle.ts',
+      role: '',
+    },
+    {
+      path: 'frontend/src/utils/boardDeleteRules.test.mjs',
+      role: '',
+    },
+    {
+      path: 'frontend/src/utils/boardDeleteRules.ts',
+      role: '',
+    },
+    {
+      path: 'frontend/src/utils/boardEditPlan.test.mjs',
+      role: '',
+    },
+    {
+      path: 'frontend/src/utils/boardEditPlan.ts',
+      role: '',
+    },
+    {
+      path: 'frontend/src/utils/contestDeadline.test.mjs',
+      role: '',
+    },
+    {
+      path: 'frontend/src/utils/contestDeadline.ts',
+      role: '',
+    },
+    {
+      path: 'frontend/src/utils/discardableBoard.test.mjs',
+      role: '',
+    },
+    {
+      path: 'frontend/src/utils/discardableBoard.ts',
+      role: '',
+    },
+    {
+      path: 'frontend/src/utils/discoveryGuard.ts',
+      role: '',
+    },
+    {
+      path: 'frontend/src/utils/draftFeedbackQueue.test.mjs',
+      role: '',
+    },
+    {
+      path: 'frontend/src/utils/draftFeedbackQueue.ts',
+      role: '',
+    },
+    {
+      path: 'frontend/src/utils/imageMime.test.mjs',
+      role: '',
+    },
+    {
+      path: 'frontend/src/utils/imageMime.ts',
+      role: '',
+    },
+    {
+      path: 'frontend/src/utils/inflight.test.mjs',
+      role: '',
+    },
+    {
+      path: 'frontend/src/utils/inflight.ts',
+      role: '',
     },
     {
       path: 'frontend/src/utils/loginFlow.test.mjs',
       role: 'loginFlow 테스트',
     },
     {
-      path: 'frontend/src/utils/reportImageJobs.js',
+      path: 'frontend/src/utils/loginFlow.ts',
+      role: '',
+    },
+    {
+      path: 'frontend/src/utils/onboardingFlag.ts',
+      role: '',
+    },
+    {
+      path: 'frontend/src/utils/postUntilReady.test.mjs',
+      role: '',
+    },
+    {
+      path: 'frontend/src/utils/postUntilReady.ts',
       role: '',
     },
     {
@@ -3182,23 +4037,83 @@ window.PROJECT_STATE = {
       role: '',
     },
     {
-      path: 'frontend/src/utils/reportText.js',
-      role: '리포트 문장 언어 선택',
+      path: 'frontend/src/utils/reportImageJobs.ts',
+      role: '',
+    },
+    {
+      path: 'frontend/src/utils/reportJobs.test.mjs',
+      role: '',
+    },
+    {
+      path: 'frontend/src/utils/reportJobs.ts',
+      role: '',
+    },
+    {
+      path: 'frontend/src/utils/reportStale.test.mjs',
+      role: '',
+    },
+    {
+      path: 'frontend/src/utils/reportStale.ts',
+      role: '',
     },
     {
       path: 'frontend/src/utils/reportText.test.mjs',
       role: '리포트 언어 선택 테스트',
     },
     {
-      path: 'frontend/src/utils/reportWriteError.js',
-      role: '저장 실패 토스트 유틸리티',
+      path: 'frontend/src/utils/reportText.ts',
+      role: '',
     },
     {
-      path: 'frontend/src/utils/resolveProjectBackendId.js',
-      role: '프로젝트 백엔드 ID 해석 유틸',
+      path: 'frontend/src/utils/reportWriteError.ts',
+      role: '',
     },
     {
-      path: 'frontend/src/utils/teamFit.js',
+      path: 'frontend/src/utils/resolveProjectBackendId.ts',
+      role: '',
+    },
+    {
+      path: 'frontend/src/utils/safeUrl.test.mjs',
+      role: '',
+    },
+    {
+      path: 'frontend/src/utils/safeUrl.ts',
+      role: '',
+    },
+    {
+      path: 'frontend/src/utils/settleWait.test.mjs',
+      role: '',
+    },
+    {
+      path: 'frontend/src/utils/settleWait.ts',
+      role: '',
+    },
+    {
+      path: 'frontend/src/utils/shareBoard.ts',
+      role: '',
+    },
+    {
+      path: 'frontend/src/utils/socialFeed.test.mjs',
+      role: '',
+    },
+    {
+      path: 'frontend/src/utils/socialFeed.ts',
+      role: '',
+    },
+    {
+      path: 'frontend/src/utils/swipeSettle.test.mjs',
+      role: '',
+    },
+    {
+      path: 'frontend/src/utils/swipeSettle.ts',
+      role: '',
+    },
+    {
+      path: 'frontend/src/utils/tasteStart.test.mjs',
+      role: '',
+    },
+    {
+      path: 'frontend/src/utils/tasteStart.ts',
       role: '',
     },
     {
@@ -3206,7 +4121,35 @@ window.PROJECT_STATE = {
       role: '',
     },
     {
-      path: 'frontend/src/utils/timeAgo.js',
+      path: 'frontend/src/utils/teamFit.ts',
+      role: '',
+    },
+    {
+      path: 'frontend/src/utils/throttleRetry.test.mjs',
+      role: '',
+    },
+    {
+      path: 'frontend/src/utils/throttleRetry.ts',
+      role: '',
+    },
+    {
+      path: 'frontend/src/utils/timeAgo.ts',
+      role: '',
+    },
+    {
+      path: 'frontend/src/utils/userIdentity.test.mjs',
+      role: '',
+    },
+    {
+      path: 'frontend/src/utils/userIdentity.ts',
+      role: '',
+    },
+    {
+      path: 'frontend/src/vite-env.d.ts',
+      role: '',
+    },
+    {
+      path: 'frontend/tsconfig.json',
       role: '',
     },
     {
@@ -3344,6 +4287,26 @@ window.PROJECT_STATE = {
     {
       path: 'web-testing/dashboard/style.css',
       role: '테스트 대시보드 스타일',
+    },
+    {
+      path: 'web-testing/design_scan.py',
+      role: '',
+    },
+    {
+      path: 'web-testing/flow_capture.py',
+      role: '',
+    },
+    {
+      path: 'web-testing/flow_doc.py',
+      role: '',
+    },
+    {
+      path: 'web-testing/flow_issues.json',
+      role: '',
+    },
+    {
+      path: 'web-testing/flow_scenarios.py',
+      role: '',
     },
     {
       path: 'web-testing/main-service-test-plan.md',

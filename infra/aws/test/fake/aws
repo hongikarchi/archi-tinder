@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# The real AWS command line against moto, with answers of our own for what moto does not have.
+set -o pipefail
+real=$(type -ap aws | sed -n 2p)
+case "$*" in
+*InstanceInformationList*) echo Online ;;                      # no SSM agents in moto
+*CloudFront-VPCOrigins-Service-SG*) echo sg-0123456789abcdef0 ;;   # made by CloudFront itself
+*create-invalidation*) echo InProgress ;;   # the stub template has no distribution
+'ecr describe-images '*) grep -q "docker push.*:${6#imageTag=}" "$HOME/docker.log" ;;   # there after the push of fake/docker
+'rds create-db-snapshot '*) [ -z "${FAIL_SNAPSHOT-}" ] || { echo 'no snapshot in this test' >&2; exit 255; }; echo "snapshot $6" >>"$HOME/rds.log" ;;
+'rds wait '*) ;;
+'ssm send-command '*) [[ $* =~ echo\ ([A-Za-z0-9+/=]+)\ \|\ base64 ]] && base64 -d <<<"${BASH_REMATCH[1]}" >>"$HOME/ssm.log"; exec "$real" "$@" ;;
+*StandardOutputContent*)   # moto runs nothing
+    case $(tail -1 "$HOME/ssm.log") in
+    *'server.sh migrate plan'*) if [ -n "${NOTHING_DUE-}" ]; then echo 'No planned migration operations.'; else echo contests.0003; fi ;;
+    *) exec "$real" "$@" ;;
+    esac ;;
+*al2023-ami*) echo ami-0123456789abcdef0 ;;
+*update-termination-protection*) if [[ $* == *--no-enable* ]]; then echo False; else echo True; fi >"$HOME/$4" ;;   # not in moto
+*EnableTerminationProtection*) cat "$HOME/$4" 2>/dev/null || echo False ;;
+"cloudformation deploy "*)   # moto loses the outputs of stacks that are made through a change set, as `deploy` does
+    [ -z "${FAIL_DEPLOY-}" ] || { echo "aws: [ERROR]: $FAIL_DEPLOY" >&2; exit 255; }
+    stack=$4 file=$6 parameters=() given=' '
+    for word; do if [[ $word =~ ^([A-Z][A-Za-z]+)=(.*)$ ]]; then
+        parameters+=("ParameterKey=${BASH_REMATCH[1]},ParameterValue=${BASH_REMATCH[2]}"); given+="${BASH_REMATCH[1]} "
+    fi; done
+    action=create-stack
+    if known=$("$real" cloudformation describe-stacks --stack-name "$stack" --query 'Stacks[0].Parameters[].[ParameterKey,ParameterValue]' --output text 2>/dev/null | tr -d '\r'); then
+        action=update-stack
+        while read -r key value; do [[ -z $key || $key == None || $given == *" $key "* ]] || parameters+=("ParameterKey=$key,ParameterValue=$value"); done <<<"$known"
+    fi
+    answer=$("$real" cloudformation $action --stack-name "$stack" --template-body "file://$file" ${parameters:+--parameters "${parameters[@]}"} 2>&1) ||
+        [[ $answer == *'No updates'* ]] || { echo "$answer" >&2; exit 255; } ;;
+*) exec "$real" "$@" ;;
+esac

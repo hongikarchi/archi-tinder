@@ -105,3 +105,24 @@ def admin_client(db, settings):
     from apps.admin_dashboard.testing import make_operator_client
     client, _user = make_operator_client(settings)
     return client
+
+
+@pytest.fixture(autouse=True)
+def _promote_prefetch_off_by_default(monkeypatch):
+    """Keep the promote-prefetch background thread out of unrelated tests.
+
+    test_promote_prefetch.py re-enables it explicitly.
+    """
+    from django.conf import settings
+    monkeypatch.setitem(
+        settings.RECOMMENDATION, 'discovery_promote_prefetch_enabled', False,
+    )
+
+
+@pytest.fixture(autouse=True)
+def _fresh_tag_set_cache():
+    """No matching snapshot / tag set may leak between tests."""
+    from apps.recommendation.taste_start import matching
+    matching.clear_tag_set_cache()
+    yield
+    matching.clear_tag_set_cache()

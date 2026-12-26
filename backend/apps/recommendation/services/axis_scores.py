@@ -89,9 +89,11 @@ def _load_directions():
     return _directions_cache
 
 
-def compute_axis_scores(building_ids: list) -> dict:
+def compute_axis_scores(building_ids: list, embeddings: dict = None) -> dict:
     """
     building_ids: canonical_bld_id 리스트.
+    embeddings: 선택. {canonical_bld_id: embedding::text} -- 호출자가 이미
+      is_publishable 게이트로 조회해 둔 값. 주면 DB 재조회를 생략한다.
 
     반환: {axis: None | {'score': float, 'dots': list[float], 'n': int,
                          'iqr': float, 'confidence': float}}
@@ -115,17 +117,24 @@ def compute_axis_scores(building_ids: list) -> dict:
     if not directions:
         return {axis: None for axis in AXES}
 
-    with connections['buildings'].cursor() as cur:
-        cur.execute(
-            """
-            SELECT canonical_bld_id, embedding::text
-            FROM canonical_v2_buildings
-            WHERE canonical_bld_id = ANY(%s)
-              AND is_publishable = true
-            """,
-            [building_ids],
-        )
-        rows = cur.fetchall()
+    if embeddings is not None:
+        # Reuse path: {canonical_bld_id: embedding::text} already fetched with the
+        # same publishable gate. Restrict to the requested ids (set semantics,
+        # same as the `= ANY(%s)` query).
+        wanted = set(building_ids)
+        rows = [(b, e) for b, e in embeddings.items() if b in wanted]
+    else:
+        with connections['buildings'].cursor() as cur:
+            cur.execute(
+                """
+                SELECT canonical_bld_id, embedding::text
+                FROM canonical_v2_buildings
+                WHERE canonical_bld_id = ANY(%s)
+                  AND is_publishable = true
+                """,
+                [building_ids],
+            )
+            rows = cur.fetchall()
 
     vectors = []
     for _bld_id, emb_text in rows:

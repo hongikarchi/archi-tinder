@@ -41,8 +41,7 @@ from .engine_filters import (  # noqa: F401
     _build_idf_score_cases, _REQUIRED_SLATE_FIELDS_SET,
 )
 from .engine_cards import (  # noqa: F401
-    _row_to_card, _card_cache_key, _with_image_focus,
-    _VALID_IMAGE_FOCUS, _CARD_CACHE_SCHEMA, _CARD_SELECT_COLS,
+    _row_to_card, _card_cache_key, _CARD_CACHE_SCHEMA, _CARD_SELECT_COLS,
 )
 
 
@@ -155,18 +154,12 @@ def _dictfetchall(cursor):
 
 # ── Public API ────────────────────────────────────────────────────────────────
 
-def get_diverse_random(n=10, filters=None, image_focus=None):
+def get_diverse_random(n=10, filters=None):
     """
     Select n maximally diverse buildings from candidates.
     Uses greedy farthest-point sampling on cosine distance.
     Returns list of ImageCard dicts.
-
-    image_focus: optional value in {'exterior','interior','drawing','aerial',
-    'detail'} forwarded to _row_to_card so the cover is picked from
-    covers_by_type[image_focus] when available.
     """
-    if image_focus is None and filters:
-        image_focus = filters.get('image_focus')
     where, params = _build_filter_sql(filters)
     _required_cols = _CARD_SELECT_COLS
     _optional_cols = ()
@@ -212,26 +205,26 @@ def get_diverse_random(n=10, filters=None, image_focus=None):
         return []
 
     # Parse embeddings
-    for row in rows:
-        raw = row['embedding']
-        row['_vec'] = np.fromstring(raw.strip('[]'), sep=',', dtype=np.float64).tolist()
+    vecs = np.array([np.fromstring(row['embedding'].strip('[]'), sep=',', dtype=np.float64)
+                     for row in rows])
 
-    # Greedy farthest-point sampling
-    selected = [rows[0]]
-    remaining = rows[1:]
-    while len(selected) < n and remaining:
-        best_idx, best_dist = 0, -1
-        for i, r in enumerate(remaining):
-            min_sim = min(
-                sum(a * b for a, b in zip(r['_vec'], s['_vec']))
-                for s in selected
-            )
-            dist = 1 - min_sim  # cosine distance
-            if dist > best_dist:
-                best_idx, best_dist = i, dist
-        selected.append(remaining.pop(best_idx))
+    # Greedy farthest-point sampling: each step takes the first remaining row with
+    # the largest 1 - (min similarity to the selected ones). Similarities are
+    # rounded so duplicate embeddings stay exactly tied.
+    selected = [0]
+    available = np.ones(len(rows), dtype=bool)
+    available[0] = False
+    min_sim = np.round(vecs @ vecs[0], 12)
+    while len(selected) < n and available.any():
+        dist = np.where(available, 1.0 - min_sim, -np.inf)
+        best = int(np.argmax(dist))
+        if dist[best] <= -1.0:               # nothing beats -1: first remaining row
+            best = int(np.argmax(available))
+        available[best] = False
+        selected.append(best)
+        min_sim = np.minimum(min_sim, np.round(vecs @ vecs[best], 12))
 
-    return [_row_to_card(r, image_focus=image_focus) for r in selected]
+    return [_row_to_card(rows[i]) for i in selected]
 
 
 def get_building_embedding(canonical_bld_id):
@@ -267,18 +260,12 @@ def _card_cache_ttl():
     return _CARD_CACHE_TTL
 
 
-def get_building_card(canonical_bld_id, image_focus=None):
-    """Fetch a single building as an ImageCard dict. Results cached per canonical_bld_id.
-
-    image_focus, when set, picks the cover from covers_by_type[image_focus].
-    Cache key is per-canonical_bld_id (not per-focus) — focus only re-routes the
-    cover field at row-to-card time; the cached card holds full covers_by_type +
-    all_images so a different focus can be selected without re-fetching.
-    """
+def get_building_card(canonical_bld_id):
+    """Fetch a single building as an ImageCard dict. Results cached per canonical_bld_id."""
     key = _card_cache_key(canonical_bld_id)
     cached = cache.get(key)
     if cached is not None:
-        return _with_image_focus(cached, image_focus)
+        return cached
 
     _required_cols = _CARD_SELECT_COLS
     _optional_cols = ()
@@ -289,7 +276,7 @@ def get_building_card(canonical_bld_id, image_focus=None):
             [canonical_bld_id],
         )
         rows = _dictfetchall(cur)
-    card = _row_to_card(rows[0], image_focus=image_focus) if rows else None
+    card = _row_to_card(rows[0]) if rows else None
     if card is not None:
         cache.set(key, _row_to_card(rows[0]), _card_cache_ttl())
     return card
@@ -313,11 +300,10 @@ def update_preference_vector(pref_vector, embedding, action):
     return _normalize(updated)
 
 
-def get_top_k_results(pref_vector, exposed_ids, k=None, image_focus=None):
+def get_top_k_results(pref_vector, exposed_ids, k=None):
     """
     Query top-k buildings by cosine similarity to preference vector.
     Excludes exposed_ids. Returns list of ImageCard dicts.
-    image_focus: forwarded to _row_to_card for per-focus cover selection.
     """
     if k is None:
         k = RC['top_k_results']
@@ -370,10 +356,10 @@ def get_top_k_results(pref_vector, exposed_ids, k=None, image_focus=None):
             )
             rows = _dictfetchall(cur)
 
-    return [_row_to_card(r, image_focus=image_focus) for r in rows]
+    return [_row_to_card(r) for r in rows]
 
 
-def get_buildings_by_ids(canonical_bld_ids, image_focus=None):
+def get_buildings_by_ids(canonical_bld_ids):
     """Fetch multiple buildings by ID list. Returns list of ImageCard dicts.
 
     Cache-aware: checks per-building cache first, DB-fetches only uncached IDs,
@@ -389,7 +375,7 @@ def get_buildings_by_ids(canonical_bld_ids, image_focus=None):
     for bid in canonical_bld_ids:
         cached = cache.get(_card_cache_key(bid))
         if cached is not None:
-            card_map[bid] = _with_image_focus(cached, image_focus)
+            card_map[bid] = cached
         else:
             miss_ids.append(bid)
 
@@ -408,7 +394,7 @@ def get_buildings_by_ids(canonical_bld_ids, image_focus=None):
 
         ttl = _card_cache_ttl()
         for row in rows:
-            card = _row_to_card(row, image_focus=image_focus)
+            card = _row_to_card(row)
             card_map[row['canonical_bld_id']] = card
             cache.set(_card_cache_key(row['canonical_bld_id']), _row_to_card(row), ttl)
 
@@ -475,14 +461,11 @@ def get_building_thumbnails(canonical_bld_ids):
     return [out[bid] for bid in canonical_bld_ids if bid in out]
 
 
-def search_by_filters(filters, limit=20, image_focus=None):
+def search_by_filters(filters, limit=20):
     """
     Return buildings matching the given filters dict.
-    Used by ParseQueryView (Phase 3).
-    image_focus: forwarded to _row_to_card; falls back to filters.get('image_focus').
+    Used by /inspect/search/ and the QC tooling.
     """
-    if image_focus is None and filters:
-        image_focus = filters.get('image_focus')
     where, params = _build_filter_sql(filters)
     _required_cols = _CARD_SELECT_COLS
     _optional_cols = ()
@@ -497,16 +480,16 @@ def search_by_filters(filters, limit=20, image_focus=None):
             params + [limit],
         )
         rows = _dictfetchall(cur)
-    return [_row_to_card(r, image_focus=image_focus) for r in rows]
+    return [_row_to_card(r) for r in rows]
 
 
 def search_by_filters_scored(
     filters, raw_query, filter_priority=None, limit=20,
-    image_focus=None, topk=None,
+    topk=None,
 ):
     """LLM-SEARCH-RANK-1: 2-stage bounded CTE ranking (tag-score topK + BM25 rerank).
 
-    Replaces the 3-tier relaxation ladder in ParseQueryView with a single pure-soft
+    Replaces the old 3-tier relaxation ladder with a single pure-soft
     ranked query:
       1. scored CTE: is_publishable=true gate + IDF-weighted tag-score per row.
       2. topk CTE:   ORDER BY tag_score DESC LIMIT K  (arithmetic sort, fast).
@@ -524,20 +507,16 @@ def search_by_filters_scored(
     with zero lexemes → bm25_score = 0 for all rows → graceful no-op.
 
     Args:
-        filters:         dict from parse_query (may include atmosphere/color_tone/typology_primary).
+        filters:         filter dict (may include atmosphere/color_tone/typology_primary).
         raw_query:       first user text verbatim (used for BM25).
         filter_priority: ordered list of axis names (highest priority first).
         limit:           number of cards to return (default 20).
-        image_focus:     forwarded to _row_to_card.
         topk:            K for tag-score narrowing before BM25 (default from RC).
 
     Returns:
         list of ImageCard dicts (may be shorter than limit if corpus is small).
     """
     from .caches import get_corpus_tag_df  # local import avoids circular at module load
-
-    if image_focus is None and filters:
-        image_focus = filters.get('image_focus')
 
     # Read tuneable hyperparams from RC (with safe defaults)
     _topk = topk if topk is not None else RC.get('llm_search_topk', 200)
@@ -635,7 +614,7 @@ def search_by_filters_scored(
         )
         return []
 
-    return [_row_to_card(r, image_focus=image_focus) for r in rows]
+    return [_row_to_card(r) for r in rows]
 
 
 # ── Phase-Aware Algorithm (PRD v4.0) ──────────────────────────────────────────────
@@ -664,17 +643,51 @@ def _random_pool(target):
     now = _time.time()
     _cache = _random_pool_cache
     expired = (now - _cache['fetched_at']) > _RANDOM_POOL_TTL
-    if _cache['ids'] is None or expired:
-        with stage('random_pool_sql_refresh'):
-            with connection.cursor() as cur:
-                cur.execute(
-                    'SELECT canonical_bld_id FROM canonical_v2_buildings'
-                    ' WHERE is_publishable = true',
-                )
-                _cache['ids'] = [row[0] for row in cur.fetchall()]
-        _cache['fetched_at'] = now
+    if _cache['ids'] is None:
+        _refresh_random_pool_ids()          # nothing cached: synchronous
+    elif expired:
+        _refresh_random_pool_async()        # stale-while-revalidate
     all_ids = _cache['ids'] or []
     return random.sample(all_ids, min(target, len(all_ids))) if all_ids else []
+
+
+def _refresh_random_pool_ids():
+    """Fetch every publishable id and store it in the cache (blocking)."""
+    with stage('random_pool_sql_refresh'):
+        with connection.cursor() as cur:
+            cur.execute(
+                'SELECT canonical_bld_id FROM canonical_v2_buildings'
+                ' WHERE is_publishable = true',
+            )
+            ids = [row[0] for row in cur.fetchall()]
+    _random_pool_cache['ids'] = ids
+    _random_pool_cache['fetched_at'] = _time.time()
+
+
+_random_pool_refreshing = threading.Lock()   # held while a refresher runs
+
+
+def _refresh_random_pool_async():
+    """Start at most one background refresh; the caller keeps the stale list."""
+    if not _random_pool_refreshing.acquire(blocking=False):
+        return
+
+    def _run():
+        try:
+            _refresh_random_pool_ids()
+        except Exception as exc:
+            logger.warning('random pool background refresh failed (%s)', exc)
+        finally:
+            try:
+                _connections.close_all()
+            finally:
+                _random_pool_refreshing.release()
+
+    try:
+        threading.Thread(target=_run, name='random-pool-refresh', daemon=True).start()
+    except Exception as exc:
+        _random_pool_refreshing.release()
+        logger.warning('random pool refresher failed to start (%s)', exc)
 
 
 def clear_random_pool_cache():
@@ -816,6 +829,33 @@ def _mmr_downsample(relevance, emb_matrix, k, penalty):
     return selected
 
 
+def _fetch_rows_binary(sql, params):
+    """Run a read-only query on the buildings connection with BINARY result format.
+
+    Django's cursor is a psycopg ClientCursor, which cannot return binary
+    results, so a plain psycopg.Cursor (server-side binding) is opened on the
+    same pooled connection. Used to pull embeddings as float4[] without the
+    ~5x text-encoding blow-up of vector::text. Params use normal %s placeholders.
+    """
+    import psycopg
+    with connection.cursor():            # makes sure the connection is open
+        raw = psycopg.Cursor(connection.connection)
+        try:
+            raw.execute(sql, params, binary=True, prepare=False)
+            return raw.fetchall()
+        finally:
+            raw.close()
+
+
+def _parse_binary_embedding(raw):
+    """float4[] (binary fetch) or legacy vector text -> unit vector, or None."""
+    if raw is None:
+        return None
+    if isinstance(raw, str):
+        return _parse_embedding_text(raw)
+    return _finite_unit_vector(np.asarray(raw, dtype=np.float64))
+
+
 def create_taste_seeded_pool(v_initial, seed_ids, exclude_ids=None, target=None):
     """
     Promote-to-taste pool: pgvector HNSW neighbours of the Discovery preference
@@ -835,12 +875,14 @@ def create_taste_seeded_pool(v_initial, seed_ids, exclude_ids=None, target=None)
       2. Greedy MMR down-sample of the neighbours so the swipe phase does not
          get a near-duplicate cluster.
       3. A small exploration slice (taste_pool_random_fraction, default 20%) of
-         uniformly random publishable buildings (cached id list, no extra SQL),
-         so the swipe phase can still discover taste outside the neighbourhood.
+         uniformly random publishable buildings (cached id list; their
+         embeddings are fetched in the SAME query via UNION ALL), so the swipe
+         phase can still discover taste outside the neighbourhood.
       4. Seed injection per create_bounded_pool semantics: seeds prepended with
          score 1.1 (the caller marks them exposed, so they are never served).
-      5. Neighbour embeddings are written into the pool-embedding cache, so the
-         caller's get_pool_embeddings(pool_ids) is a cache hit for them.
+      5. Neighbour + random-slice embeddings (binary float4[] transfer) are written
+         into the pool-embedding cache, so the caller's
+         get_pool_embeddings(pool_ids) is a full cache hit.
 
     Returns (pool_ids, pool_scores). Raises on SQL failure (caller falls back).
     Total pool size never exceeds target (seeds included) unless seeds alone do.
@@ -858,8 +900,33 @@ def create_taste_seeded_pool(v_initial, seed_ids, exclude_ids=None, target=None)
     k_fetch = target * overfetch
     vec_str = _vec_to_pg(v_initial)
 
+    n_pick = max(0, target - len(seed_list))
+    n_random = int(round(n_pick * random_fraction))
+    n_near = n_pick - n_random
+
+    # Exploration slice candidates are drawn BEFORE the query (cached id list, no
+    # SQL) so their embeddings ride in the same round-trip as the HNSW neighbours.
+    # A few spare candidates absorb collisions with the near picks (~3% each).
+    random_cands = []
+    _t_random = 0.0
+    if n_random > 0:
+        _t0 = _time.perf_counter()
+        try:
+            sample = _random_pool(2 * n_random + len(exclude_list))
+        except Exception as exc:
+            logger.warning('create_taste_seeded_pool: random slice failed (%s)', exc)
+            sample = []
+        _t_random = _time.perf_counter() - _t0
+        ex_set = set(exclude_list)
+        random_cands = [b for b in dict.fromkeys(sample) if b not in ex_set][
+            :n_random + n_random // 4 + 4]
+
+    # Embeddings ship as float4[] in BINARY result format (~1.5 KB/row) instead of
+    # vector::text (~8 KB/row): the HNSW scan is ~15 ms server-side, the wire
+    # transfer of text embeddings was the whole cost.
+    cols = 'canonical_bld_id, embedding::real[]'
     sql = (
-        'SELECT canonical_bld_id, embedding::text, (1 - (embedding <=> %s::vector)) AS relevance'
+        f'(SELECT {cols}, (1 - (embedding <=> %s::vector)) AS relevance, true AS near'
         ' FROM canonical_v2_buildings'
         ' WHERE is_publishable = true'
     )
@@ -867,116 +934,80 @@ def create_taste_seeded_pool(v_initial, seed_ids, exclude_ids=None, target=None)
     if exclude_list:
         sql += ' AND canonical_bld_id <> ALL(%s::text[])'
         params.append(exclude_list)
-    sql += ' ORDER BY embedding <=> %s::vector LIMIT %s'
+    sql += ' ORDER BY embedding <=> %s::vector LIMIT %s)'
     params.extend([vec_str, k_fetch])
+    if random_cands:
+        sql += (
+            f' UNION ALL (SELECT {cols}, (1 - (embedding <=> %s::vector)) AS relevance, false AS near'
+            ' FROM canonical_v2_buildings'
+            ' WHERE is_publishable = true AND canonical_bld_id = ANY(%s::text[]))'
+        )
+        params.extend([vec_str, random_cands])
 
+    _t_fetch = _time.perf_counter()
     with stage('taste_pool_hnsw_sql', target=target, k_fetch=k_fetch):
-        with connection.cursor() as cur:
-            cur.execute(sql, params)
-            rows = cur.fetchall()
+        rows = _fetch_rows_binary(sql, params)
+    _t_parse = _time.perf_counter()
 
     ids, rel, embs = [], [], []
-    for bid, emb_text, relevance in rows:
-        emb = _parse_embedding_text(emb_text)
+    ids_set = set()
+    all_embs = {}                     # every parsed row (near + random slice) -> embedding
+    for row in rows:
+        bid, raw_emb, relevance = row[0], row[1], row[2]
+        is_near = row[3] if len(row) > 3 else True
+        emb = _parse_embedding_text(raw_emb) if isinstance(raw_emb, str) else (
+            _finite_unit_vector(np.asarray(raw_emb, dtype=np.float64)) if raw_emb is not None else None)
         if emb is None:
             continue
-        ids.append(bid)
-        rel.append(float(relevance))
-        embs.append(emb)
+        all_embs.setdefault(bid, emb)
+        if is_near and bid not in ids_set:
+            ids_set.add(bid)
+            ids.append(bid)
+            rel.append(float(relevance))
+            embs.append(emb)
 
     if not ids:
         # No usable neighbours (e.g. embeddings unparseable): let the caller fall back.
         raise RuntimeError('create_taste_seeded_pool: HNSW query returned no usable neighbours')
 
-    n_pick = max(0, target - len(seed_list))
-    n_random = int(round(n_pick * random_fraction))
-    n_near = n_pick - n_random
+    _t_mmr = _time.perf_counter()
     with stage('taste_pool_mmr', n_candidates=len(ids), n_pick=n_pick):
         near_picked = _mmr_downsample(rel, np.stack(embs), n_pick, penalty)
+    _t_end = _time.perf_counter()
+    logger.info(
+        'taste_pool_timing random_pool_ms=%.1f fetch_ms=%.1f parse_ms=%.1f mmr_ms=%.1f rows=%d',
+        _t_random * 1000, (_t_parse - _t_fetch) * 1000,
+        (_t_mmr - _t_parse) * 1000, (_t_end - _t_mmr) * 1000, len(rows),
+    )
 
-    # Exploration slice: random publishable ids not already chosen / excluded.
     random_ids = []
     if n_random > 0:
-        taken = set(exclude_list) | {ids[i] for i in near_picked[:n_near]}
-        try:
-            sample = _random_pool(2 * n_random + len(taken))
-        except Exception as exc:
-            logger.warning('create_taste_seeded_pool: random slice failed (%s)', exc)
-            sample = []
-        random_ids = [b for b in dict.fromkeys(sample) if b not in taken][:n_random]
+        taken = {ids[i] for i in near_picked[:n_near]}
+        random_ids = [b for b in random_cands if b not in taken and b in all_embs][:n_random]
     # Random slice came up short -> take more nearest-diverse picks instead.
     near_picked = near_picked[:n_near + (n_random - len(random_ids))]
 
-    with _cache_lock:
-        for i in near_picked:
-            _building_embedding_cache[ids[i]] = embs[i]
-        if len(_building_embedding_cache) > _BUILDING_CACHE_MAX_SIZE:
-            excess = len(_building_embedding_cache) - _BUILDING_CACHE_MAX_SIZE
-            for old_bid in list(_building_embedding_cache.keys())[:excess]:
-                _building_embedding_cache.pop(old_bid, None)
     pool_ids = [ids[i] for i in near_picked]
     pool_scores = {ids[i]: rel[i] for i in near_picked}
     pool_ids.extend(random_ids)
     pool_ids = list(dict.fromkeys(pool_ids))   # defensive: random slice vs shortfall picks
 
+    # Cache every embedding the pool needs (near picks + random slice) so the
+    # caller's get_pool_embeddings(pool_ids) is a full cache hit.
+    with _cache_lock:
+        for bid in pool_ids:
+            emb = all_embs.get(bid)
+            if emb is not None:
+                _building_embedding_cache[bid] = emb
+        if len(_building_embedding_cache) > _BUILDING_CACHE_MAX_SIZE:
+            excess = len(_building_embedding_cache) - _BUILDING_CACHE_MAX_SIZE
+            for old_bid in list(_building_embedding_cache.keys())[:excess]:
+                _building_embedding_cache.pop(old_bid, None)
+
     for sid in reversed(seed_list):
         pool_ids.insert(0, sid)
         pool_scores[sid] = 1.1
     return pool_ids, pool_scores
-
-
-def refresh_pool_if_low(session, threshold=5):
-    """
-    If session's remaining pool (pool_ids - exposed_ids) is below threshold, escalate
-    to the next tier and merge new pool_ids into the session.
-
-    Side effect: when escalation fires, session.pool_ids, session.pool_scores, and
-    session.current_pool_tier are mutated in-place. Caller MUST save the session with
-    these fields in update_fields.
-
-    Returns the session's pool_ids list (updated if escalation fired, unchanged otherwise).
-    Per spec §5.6 + §6: triggered when remaining pool < threshold (default 5).
-    """
-    exposed_set = set(session.exposed_ids or [])
-    remaining = [bid for bid in session.pool_ids if bid not in exposed_set]
-    if len(remaining) >= threshold:
-        return session.pool_ids  # No escalation needed
-    if session.current_pool_tier >= 3:
-        return session.pool_ids  # Already at tier 3 — nothing to escalate to
-
-    next_tier = session.current_pool_tier + 1
-    # exclude_ids: both current pool AND exposed (belt-and-suspenders; exposed already
-    # excluded by pool construction but cheap defensive guard)
-    exclude_ids = list(session.pool_ids or []) + list(session.exposed_ids or [])
-    new_pool_ids, new_pool_scores, tier_used = create_pool_with_relaxation(
-        session.original_filters,
-        session.original_filter_priority,
-        session.original_seed_ids,
-        exclude_ids=exclude_ids,
-        start_tier=next_tier,
-        v_initial=getattr(session, 'v_initial', None),
-        q_text=getattr(session, 'original_q_text', None),
-    )
-    if not new_pool_ids:
-        # No new candidates available even at higher tier — degrade gracefully
-        logger.info(
-            'Session %s: pool exhaustion escalation to tier %d found no new candidates',
-            session.session_id, next_tier,
-        )
-        return session.pool_ids
-
-    # Merge: append new IDs (guaranteed disjoint by exclude_ids) and scores
-    session.pool_ids = list(session.pool_ids) + new_pool_ids
-    merged_scores = dict(session.pool_scores or {})
-    merged_scores.update(new_pool_scores)
-    session.pool_scores = merged_scores
-    session.current_pool_tier = tier_used
-
-    logger.info(
-        'Session %s: pool exhaustion guard escalated to tier %d, added %d buildings (total pool=%d)',
-        session.session_id, tier_used, len(new_pool_ids), len(session.pool_ids),
-    )
-    return session.pool_ids
 
 
 def _run_hybrid_rrf_pool(filters, filter_priority, seed_ids, target, v_initial, q_text):
@@ -1411,22 +1442,19 @@ def get_pool_embeddings(pool_ids):
         missing_ids = [bid for bid in pool_ids if bid not in _building_embedding_cache]
 
     if missing_ids:
-        placeholders = ','.join(['%s'] * len(missing_ids))
         with stage('embeddings_sql', n=len(missing_ids)):
-            with connection.cursor() as cur:
-                cur.execute(
-                    f'SELECT canonical_bld_id, embedding::text FROM canonical_v2_buildings'
-                    f' WHERE canonical_bld_id IN ({placeholders}) AND is_publishable = true',
-                    missing_ids,
-                )
-                rows = _dictfetchall(cur)
+            rows = _fetch_rows_binary(
+                'SELECT canonical_bld_id, embedding::real[] FROM canonical_v2_buildings'
+                ' WHERE canonical_bld_id = ANY(%s::text[]) AND is_publishable = true',
+                [list(missing_ids)],
+            )
 
         with stage('embeddings_parse_normalize', n=len(rows)):
             parsed = []
             for row in rows:
-                embedding = _parse_embedding_text(row['embedding'])
+                embedding = _parse_binary_embedding(row[1])
                 if embedding is not None:
-                    parsed.append((row['canonical_bld_id'], embedding))
+                    parsed.append((row[0], embedding))
 
             # Insert + FIFO eviction as one critical section: unlocked, two threads
             # could both compute `excess` and delete the same keys (KeyError).
@@ -1479,48 +1507,6 @@ def get_last_clustering_stats():
     """
     stats = getattr(_telemetry, 'clustering_stats', None)
     return dict(stats) if stats else None
-
-
-def compute_corpus_rank(card_id, v_initial):
-    """
-    Topic 03 / IMP-10 sub-task A: corpus-wide cosine rank of a single card vs V_initial.
-
-    Uses pgvector ORDER BY <=> to rank the entire corpus once and extract the
-    bookmarked card's position.  Rank=1 means closest to v_initial.
-
-    Returns int (1-indexed rank), or None on any of:
-      - v_initial is None or wrong dimension
-      - card not found in corpus
-      - pgvector SQL exception (logs warning; does NOT crash caller)
-
-    Wraps in try/except per IMP-7 failure-cascade pattern: rank_corpus is
-    observability, not correctness -- bookmark must succeed even if this fails.
-    """
-    if v_initial is None or len(v_initial) != 384:
-        return None
-    try:
-        vec_str = _vec_to_pg(v_initial)
-        sql = (
-            'WITH ranked AS ('
-            '  SELECT canonical_bld_id,'
-            '         ROW_NUMBER() OVER (ORDER BY embedding <=> %s::vector ASC) AS rank'
-            '  FROM canonical_v2_buildings'
-            '  WHERE is_publishable = true'
-            ')'
-            ' SELECT rank FROM ranked WHERE canonical_bld_id = %s'
-        )
-        with connection.cursor() as cur:
-            cur.execute(sql, [vec_str, card_id])
-            row = cur.fetchone()
-        if row is None:
-            return None
-        return int(row[0])
-    except Exception as exc:
-        logger.warning(
-            'compute_corpus_rank: pgvector query failed for card %s (%s)',
-            card_id, exc,
-        )
-        return None
 
 
 def precompute_pool_embeddings(pool_ids):
@@ -1727,100 +1713,8 @@ def compute_taste_centroids(like_vectors, round_num, multimodal_floor=None):
     return centroids, global_centroid
 
 
-def compute_mmr_next(
-    pool_ids, exposed_ids, pool_embeddings, like_vectors, round_num,
-    multimodal_floor=None,
-):
-    """
-    Select next building using MMR (Maximal Marginal Relevance).
-    Returns canonical_bld_id string or None if no candidates.
-    """
-    candidates = [bid for bid in pool_ids if bid not in set(exposed_ids)]
-    if not candidates:
-        return None
-
-    if not like_vectors:
-        return random.choice(candidates)
-
-    centroids, _ = compute_taste_centroids(like_vectors, round_num, multimodal_floor=multimodal_floor)
-
-    # Topic 04 (a): compute per-swipe λ once, outside the candidate loop
-    mmr_lambda_base = RC.get('mmr_penalty', 0.3)
-    if RC.get('mmr_lambda_ramp_enabled', False):
-        n_ref = max(1, RC.get('mmr_lambda_ramp_n_ref', 10))
-        mmr_lambda = mmr_lambda_base * min(1.0, len(exposed_ids) / n_ref)
-    else:
-        mmr_lambda = mmr_lambda_base
-
-    valid_candidates = [bid for bid in candidates if bid in pool_embeddings]
-    if not valid_candidates:
-        return None
-
-    C = np.stack([pool_embeddings[bid] for bid in valid_candidates])  # (N, 384)
-
-    # ── Relevance (vectorized) ────────────────────────────────────────────
-    K_mat = np.stack(centroids)   # (K, 384)
-    sim_mat = _cosine_sim_matrix(C, K_mat)  # (N, K)
-
-    if RC.get('soft_relevance_enabled', False) and len(centroids) > 1:
-        # Numerically stable softmax-weighted average per candidate (Topic 06)
-        sim_shifted = sim_mat - sim_mat.max(axis=1, keepdims=True)
-        exp_sims = np.exp(sim_shifted)
-        weights = exp_sims / exp_sims.sum(axis=1, keepdims=True)  # (N, K)
-        relevance = (sim_mat * weights).sum(axis=1)               # (N,)
-    else:
-        relevance = sim_mat.max(axis=1)  # (N,)
-
-    # ── Redundancy (vectorized) ───────────────────────────────────────────
-    exposed_valid = [e for e in exposed_ids if e in pool_embeddings]
-    if exposed_valid:
-        E = np.stack([pool_embeddings[e] for e in exposed_valid])  # (M, 384)
-        redundancy = _cosine_sim_matrix(C, E).max(axis=1)           # (N,)
-    else:
-        redundancy = np.zeros(len(valid_candidates))
-
-    # ── MMR scores → best candidate ──────────────────────────────────────
-    mmr_scores = relevance - mmr_lambda * redundancy  # (N,)
-    return valid_candidates[int(np.argmax(mmr_scores))]
-
-
-def get_dislike_fallback(pool_ids, exposed_ids, pool_embeddings, dislike_vectors):
-    """
-    Select building farthest from dislike centroid.
-    Returns canonical_bld_id string or None if no candidates.
-    """
-    candidates = [bid for bid in pool_ids if bid not in set(exposed_ids)]
-    if not candidates:
-        return None
-
-    if not dislike_vectors:
-        return random.choice(candidates)
-
-    # Compute dislike centroid
-    dislike_embeddings = [np.array(dv) for dv in dislike_vectors]
-    dislike_centroid = np.mean(dislike_embeddings, axis=0)
-    dislike_centroid = dislike_centroid / np.linalg.norm(dislike_centroid)  # normalize
-
-    best_candidate = None
-    best_distance = -1
-
-    for candidate in candidates:
-        if candidate not in pool_embeddings:
-            continue
-
-        candidate_emb = pool_embeddings[candidate]
-        similarity = np.dot(candidate_emb, dislike_centroid)
-        distance = 1 - similarity  # cosine distance
-
-        if distance > best_distance:
-            best_distance = distance
-            best_candidate = candidate
-
-    return best_candidate
-
-
 def get_top_k_mmr(
-    like_vectors, exposed_ids, k=None, round_num=None, image_focus=None,
+    like_vectors, exposed_ids, k=None, round_num=None,
     multimodal_floor=None,
 ):
     """
@@ -1919,7 +1813,7 @@ def get_top_k_mmr(
     selected = [rows[i] for i in selected_idx]
 
     # Convert to ImageCard format
-    return [_row_to_card(row, image_focus=image_focus) for row in selected]
+    return [_row_to_card(row) for row in selected]
 
 
 def rerank_pool_with_v_initial(*, pool_ids, exposed_ids, initial_batch_ids, v_initial_vector):
@@ -2208,11 +2102,10 @@ def compute_user_taste_vector(profile):
     return np.array(normalized, dtype=np.float64)
 
 
-def taste_ranked_page(v_taste, exclude_ids, limit, offset, image_focus=None):
+def taste_ranked_page(v_taste, exclude_ids, limit, offset):
     """
     Cosine-rank all buildings against v_taste, skipping exclude_ids,
     and return one page.
-    image_focus: forwarded to _row_to_card for per-focus cover selection.
     """
     _required_cols = _CARD_SELECT_COLS
     _optional_cols = ()
@@ -2236,4 +2129,4 @@ def taste_ranked_page(v_taste, exclude_ids, limit, offset, image_focus=None):
         logger.warning('taste_ranked_page: pgvector query failed (%s)', exc)
         return []
 
-    return [_row_to_card(r, image_focus=image_focus) for r in rows]
+    return [_row_to_card(r) for r in rows]

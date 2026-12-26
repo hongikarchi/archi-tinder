@@ -1,16 +1,26 @@
+import copy
 import json
 from types import SimpleNamespace
 
+from django.db import connection
+from django.db.models.expressions import RawSQL
 from rest_framework import serializers
 from apps.accounts.serializers import UserMiniSerializer
 from .models import Project
+from .report_signature import is_report_stale
 
-# ── Conversation-history validation limits (mirrors search.py ParseQueryView) ──
-# Mirrored here (not imported) because they are local vars inside ParseQueryView.post.
+# ── Conversation-history blob validation limits (persisted on Project) ──
 _MAX_CHAT_MESSAGES = 60   # max items in conversation_history['messages'] list
 _MAX_HISTORY_LEN = 10     # max items in conversation_history['history'] list
 _MAX_TEXT_LEN = 2000      # max chars per text string in either sub-list
 _MAX_BLOB_BYTES = 65536   # 64 KB total JSON size cap
+
+
+# Report-derived columns: visible to the board owner only. Structural fields
+# (name, liked_ids, visibility, reaction_count, user, report_image(_mime)) stay.
+_REPORT_ONLY_FIELDS = ('final_report', 'analysis_report', 'axis_scores')
+# Internal final_report metadata never shown to non-owner viewers.
+_VIEWER_HIDDEN_REPORT_KEYS = ('source_signature', 'source_count', 'generation_id')
 
 
 class ProjectSerializer(serializers.ModelSerializer):
@@ -21,6 +31,10 @@ class ProjectSerializer(serializers.ModelSerializer):
     Applies to owner, public, admin — all contexts.
 
     `user` is a nested minimal shape: user_id + display_name + avatar_url.
+
+    `final_report` / `analysis_report` / `axis_scores` (_REPORT_ONLY_FIELDS) are
+    OWNER-ONLY: non-owners (incl. anonymous) receive null for each and
+    `report_stale` is False. Structural fields and the report image stay public.
 
     `latest_session_meta` / `latest_session_id` are OWNER-ONLY fields.
     Non-owners (including anonymous callers) always receive null for both.
@@ -45,6 +59,7 @@ class ProjectSerializer(serializers.ModelSerializer):
     user = UserMiniSerializer(read_only=True)
     latest_session_id = serializers.SerializerMethodField()
     latest_session_meta = serializers.SerializerMethodField()
+    report_stale = serializers.SerializerMethodField()
 
     # ------------------------------------------------------------------
     # Ownership gate: returns True iff the requesting user owns this project
@@ -118,7 +133,24 @@ class ProjectSerializer(serializers.ModelSerializer):
         else:
             # Fallback for non-annotated single-object contexts
             # (e.g. ProjectDetailView, serializer unit tests).
-            session = obj.sessions.order_by('-created_at').first()
+            # Only id/created_at/like count are consumed -- never transfer the
+            # 384-dim x N like_vectors blob. jsonb_array_length == len(like_vectors).
+            # SQLite (plain-pytest DB) has no jsonb_array_length: fetch the row.
+            qs = obj.sessions.order_by('-created_at')
+            if connection.vendor == 'postgresql':
+                row = (
+                    qs.annotate(_lc=RawSQL('jsonb_array_length(like_vectors)', []))
+                    .values('session_id', 'created_at', '_lc')
+                    .first()
+                )
+                if row is not None:
+                    session = SimpleNamespace(
+                        session_id=row['session_id'],
+                        _like_count=row['_lc'] or 0,
+                        created_at=row['created_at'],
+                    )
+            else:
+                session = qs.first()
 
         obj.__dict__[cache_key] = session if session is not None else False
         return session
@@ -147,6 +179,47 @@ class ProjectSerializer(serializers.ModelSerializer):
             'created_at': session.created_at.isoformat() if session.created_at else None,
         }
 
+    def to_representation(self, instance):
+        """Persona report text is OWNER-ONLY (the report IMAGE stays public).
+
+        For a non-owner (incl. anonymous) the report-derived fields are nulled
+        on a shallow copy BEFORE serialising, so (a) the content never reaches
+        the payload and (b) deferred columns are never lazily loaded per row.
+        Applies to every subclass (detail, list, public list, patch response).
+        report_stale then evaluates to False (no report on the copy).
+        """
+        if not self._is_owner(instance):
+            instance = copy.copy(instance)
+            # Detail view only (context flag) and only for a public, confirmed
+            # board: viewers also get final_report + axis_scores (read-only
+            # persona report). analysis_report stays owner-only. List views
+            # never set the flag (their querysets defer these columns).
+            share = (
+                self.context.get('share_report_with_viewers')
+                and instance.visibility == 'public'
+                and not instance.is_temp
+            )
+            for name in _REPORT_ONLY_FIELDS:
+                if share and name in ('final_report', 'axis_scores'):
+                    if name == 'final_report' and isinstance(instance.final_report, dict):
+                        # Strip internal bookkeeping from viewers; shallow copy
+                        # so the stored/cached dict is never mutated.
+                        instance.__dict__[name] = {
+                            k: v for k, v in instance.final_report.items()
+                            if k not in _VIEWER_HIDDEN_REPORT_KEYS
+                        }
+                    continue
+                instance.__dict__[name] = None
+        return super().to_representation(instance)
+
+    def get_report_stale(self, obj):
+        # True iff the stored report carries a source_signature that no longer
+        # matches the board's current liked buildings. No report / no signature
+        # (legacy) / equal -> False. Viewers can't regenerate: always False.
+        if not self._is_owner(obj):
+            return False
+        return is_report_stale(obj.final_report, obj.liked_ids)
+
     class Meta:
         model  = Project
         fields = [
@@ -156,11 +229,11 @@ class ProjectSerializer(serializers.ModelSerializer):
             'visibility',
             'reaction_count',
             'liked_ids',
-            'saved_ids',
             'filters',
             'raw_query',
             'analysis_report',
             'final_report',
+            'report_stale',
             'axis_scores',
             'report_image',
             'report_image_mime',
@@ -175,7 +248,6 @@ class ProjectSerializer(serializers.ModelSerializer):
             'project_id',
             'user',
             'liked_ids',
-            'saved_ids',
             'reaction_count',
             'analysis_report',
             'final_report',
@@ -191,6 +263,7 @@ class ProjectSerializer(serializers.ModelSerializer):
             'is_temp',
             'latest_session_id',
             'latest_session_meta',
+            'report_stale',
             'created_at',
             'updated_at',
         ]
@@ -247,10 +320,31 @@ class PublicProjectListSerializer(ProjectListSerializer):
         ]
 
 
+_PATCH_RESPONSE_EXCLUDE_FIELDS = {
+    'analysis_report', 'conversation_history', 'report_image', 'report_image_mime',
+}
+
+
+class ProjectPatchResponseSerializer(ProjectSerializer):
+    """PATCH /projects/{id}/ response variant -- drops the heavy blobs.
+
+    No frontend caller reads the PATCH body (updateProject results are awaited
+    and discarded), and report_image (~270 KB base64) dominated latency of a
+    plain rename. Every other ProjectSerializer field is preserved.
+    """
+
+    class Meta(ProjectSerializer.Meta):
+        fields = [f for f in ProjectSerializer.Meta.fields if f not in _PATCH_RESPONSE_EXCLUDE_FIELDS]
+        read_only_fields = [
+            f for f in ProjectSerializer.Meta.read_only_fields
+            if f not in _PATCH_RESPONSE_EXCLUDE_FIELDS
+        ]
+
+
 class ProjectSelfUpdateSerializer(serializers.ModelSerializer):
     """PATCH /api/v1/projects/{project_id}/ — owner updates name, visibility, conversation_history, is_temp.
 
-    All other fields (liked_ids, saved_ids, filters, reaction_count, etc.)
+    All other fields (liked_ids, filters, reaction_count, etc.)
     are managed by swipe flow or system — silently ignored on PATCH.
 
     FEAT-TASTE-FLOW-1 save-confirm action: PATCH {is_temp: false, name, visibility}

@@ -55,7 +55,7 @@ class _EmbCursor:
         return False
 
     def execute(self, sql, params=None):
-        self._ids = list(params)
+        self._ids = list(params[0])
 
     def fetchall(self):
         text = '[' + ','.join(['0.5'] * DIM) + ']'
@@ -67,10 +67,17 @@ class _EmbConn:
         return _EmbCursor()
 
 
+def _emb_fetch(sql, params):
+    with engine.connection.cursor() as cur:
+        cur.execute(sql, params)
+        return cur.fetchall()
+
+
 def test_pool_embedding_cache_survives_concurrent_eviction(tight_switching):
     engine.clear_pool_embedding_cache()
     max_size = 40
     with patch.object(engine, 'connection', _EmbConn()), \
+            patch.object(engine, '_fetch_rows_binary', _emb_fetch), \
             patch.object(engine, '_BUILDING_CACHE_MAX_SIZE', max_size):
         def work(i):
             for j in range(30):
@@ -93,7 +100,8 @@ def test_embedding_call_stats_are_per_thread():
     barrier = threading.Barrier(4)
     seen = {}
 
-    with patch.object(engine, 'connection', _EmbConn()):
+    with patch.object(engine, 'connection', _EmbConn()), \
+            patch.object(engine, '_fetch_rows_binary', _emb_fetch):
         def work(i):
             engine.get_pool_embeddings([f'T{i}-{x}' for x in range(i + 1)])
             barrier.wait(timeout=10)      # every thread has called; stats must still be its own

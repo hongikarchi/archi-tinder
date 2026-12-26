@@ -30,7 +30,8 @@
 .btn::before {
   content: '';
   position: absolute;
-  inset: calc((var(--icon-btn-size) - var(--icon-btn-hit)) / 2);
+  /* -1px: inset is measured from inside the 1px border. */
+  inset: calc((var(--icon-btn-size) - var(--icon-btn-hit)) / 2 - 1px);
 }
 
 /* Icon-size convention: every child SVG is force-sized to the token, so a

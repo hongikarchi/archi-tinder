@@ -1,0 +1,241 @@
+/* BoardSocialCard — /people board tile.
+   Collapsed box (aspect/radius/border/shadow) arrives INLINE from
+   photoCardShellStyle; the expanded state drops that inline style and is
+   styled here. Glass values (rgba black/white) are the fixed on-image values
+   already used by BoardCover / CoverIconButton / the old people-card heart.
+
+   Off-scale values (intentional, scoped to this file):
+   - scrollbar B (approved mock persona-report-final ③): 10px wide, 2px
+     transparent-border inset thumb, 48px min thumb, track margin 56px 0 18px so
+     the pinned X never covers the thumb and the rounded bottom corners never clip
+     it. Thumb #d0d7de / hover #8c959f (light), #3b434d (dark themes) have no
+     matching token (--color-border* are translucent), hence --sb-* locals. */
+
+.tile {
+  outline: none;
+  min-width: 0;
+}
+.tile:focus-visible {
+  outline: 2px solid var(--accent-1);
+  outline-offset: 2px;
+}
+
+/* Collapsed: full-size invisible open control stretched over the tile; the
+   heart (z-index 2) sits above it so a heart click never opens the card. */
+.open {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  border-radius: inherit;
+  touch-action: manipulation;
+}
+.open:focus-visible {
+  outline: 2px solid var(--accent-1);
+  outline-offset: -2px;
+}
+
+.frame {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  overflow: hidden;
+}
+
+.placeholder {
+  position: absolute;
+  inset: 0;
+  background: var(--color-surface-2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px;
+}
+.placeholderText {
+  font-size: var(--fs-caption);
+  color: var(--color-text-dim);
+  text-align: center;
+}
+
+/* Expanded: spans the whole row; a white rounded panel, report inside. */
+.exp {
+  grid-column: 1 / -1;
+  justify-self: center;
+  width: 100%;
+  max-width: 560px;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 640px;
+  max-height: calc(var(--page-height) - 160px);
+  min-height: 360px;
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  background: var(--color-bg);
+  border: 1px solid var(--color-border-soft);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+  cursor: default;
+}
+
+.title {
+  margin: 0 0 2px;
+}
+
+/* Glass close, pinned top-right of the panel (outside the scroller). */
+.close {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 3;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.45);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  touch-action: manipulation;
+}
+.close:focus-visible,
+.likePill:focus-visible,
+.frontHeart:focus-visible {
+  outline: 2px solid var(--accent-1);
+  outline-offset: 2px;
+}
+
+.frontHeart {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 2;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(0, 0, 0, 0.45);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  transition:
+    background var(--motion-fast) var(--motion-ease),
+    color var(--motion-fast) var(--motion-ease);
+}
+.frontHeart svg,
+.likePill svg {
+  fill: none;
+  stroke: currentColor;
+}
+.frontHeart.on {
+  color: var(--color-destructive);
+  background: rgba(255, 255, 255, 0.9);
+  border-color: transparent;
+}
+.frontHeart.on svg,
+.likePill.on svg {
+  fill: currentColor;
+}
+
+/* "이 취향 좋아요 · n" — reuses the feed like (same handler as the tile heart). */
+.likePill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--color-border-soft);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
+  color: var(--color-text-dim);
+  font-family: inherit;
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-semibold);
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    background var(--motion-fast) var(--motion-ease),
+    color var(--motion-fast) var(--motion-ease);
+}
+.likePill.on {
+  color: var(--color-destructive);
+}
+
+/* Report scrolls INSIDE the card (scrollbar style B). */
+.detail {
+  --sb-thumb: #d0d7de;
+  --sb-thumb-hover: #8c959f;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  background: var(--color-bg);
+}
+:global([data-theme="github-dark"]) .detail,
+:global([data-theme="synthwave-84"]) .detail {
+  --sb-thumb: #3b434d;
+  --sb-thumb-hover: #636e7b;
+}
+.detail::-webkit-scrollbar {
+  width: 10px;
+}
+.detail::-webkit-scrollbar-track {
+  background: transparent;
+  margin: 56px 0 18px;
+}
+.detail::-webkit-scrollbar-thumb {
+  min-height: 48px;
+  background: var(--sb-thumb);
+  background-clip: padding-box;
+  border: 2px solid transparent;
+  border-radius: 999px;
+}
+.detail::-webkit-scrollbar-thumb:hover {
+  background: var(--sb-thumb-hover);
+  background-clip: padding-box;
+}
+@supports not selector(::-webkit-scrollbar) {
+  .detail {
+    scrollbar-width: thin;
+    scrollbar-color: var(--sb-thumb) transparent;
+  }
+}
+
+.note {
+  padding: 28px 8px;
+  text-align: center;
+  color: var(--color-text-muted);
+  font-size: 13px;
+}
+.note p {
+  margin: 0 0 10px;
+}
+.retry {
+  padding: 8px 18px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: 13px;
+  font-family: inherit;
+  cursor: pointer;
+}
+.retry:hover {
+  border-color: var(--accent-1);
+}

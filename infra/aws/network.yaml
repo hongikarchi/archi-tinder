@@ -1,0 +1,111 @@
+Description: ArchiTinder network - one public subnet for the server, private subnets in two zones for the database
+Parameters:
+  ServerZone: {Type: 'AWS::EC2::AvailabilityZone::Name', Description: Zone of the server and of the database}
+  SecondZone: {Type: 'AWS::EC2::AvailabilityZone::Name', Description: RDS wants subnets in two zones}
+  Nat:
+    Type: String
+    Default: 'no'
+    AllowedValues: ['no', 'yes']
+    Description: Fallback if CloudFront refuses a server with a public address - private server subnet and a NAT gateway
+Conditions:
+  UseNat: !Equals [!Ref Nat, 'yes']
+Resources:
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.20.0.0/16
+      EnableDnsHostnames: true   # the server's private DNS name is the address CloudFront is given
+      Tags: [{Key: Name, Value: archi}]
+  InternetGateway:   # CloudFront VPC origins ask for one, even for a private subnet
+    Type: AWS::EC2::InternetGateway
+    Properties: {Tags: [{Key: Name, Value: archi}]}
+  InternetGatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties: {VpcId: !Ref Vpc, InternetGatewayId: !Ref InternetGateway}
+
+  PublicSubnet:
+    Type: AWS::EC2::Subnet
+    Properties: {VpcId: !Ref Vpc, CidrBlock: 10.20.0.0/24, AvailabilityZone: !Ref ServerZone, Tags: [{Key: Name, Value: archi-public}]}
+  DatabaseSubnet1:
+    Type: AWS::EC2::Subnet
+    Properties: {VpcId: !Ref Vpc, CidrBlock: 10.20.10.0/24, AvailabilityZone: !Ref ServerZone, Tags: [{Key: Name, Value: archi-database-1}]}
+  DatabaseSubnet2:
+    Type: AWS::EC2::Subnet
+    Properties: {VpcId: !Ref Vpc, CidrBlock: 10.20.11.0/24, AvailabilityZone: !Ref SecondZone, Tags: [{Key: Name, Value: archi-database-2}]}
+  PrivateServerSubnet:
+    Type: AWS::EC2::Subnet
+    Condition: UseNat
+    Properties: {VpcId: !Ref Vpc, CidrBlock: 10.20.20.0/24, AvailabilityZone: !Ref ServerZone, Tags: [{Key: Name, Value: archi-server-private}]}
+
+  PublicRoutes:
+    Type: AWS::EC2::RouteTable
+    Properties: {VpcId: !Ref Vpc, Tags: [{Key: Name, Value: archi-public}]}
+  PublicDefaultRoute:
+    Type: AWS::EC2::Route
+    DependsOn: InternetGatewayAttachment
+    Properties: {RouteTableId: !Ref PublicRoutes, DestinationCidrBlock: 0.0.0.0/0, GatewayId: !Ref InternetGateway}
+  PublicSubnetRoutes:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: {RouteTableId: !Ref PublicRoutes, SubnetId: !Ref PublicSubnet}
+  DatabaseRoutes:   # no way out, no way in
+    Type: AWS::EC2::RouteTable
+    Properties: {VpcId: !Ref Vpc, Tags: [{Key: Name, Value: archi-database}]}
+  DatabaseSubnet1Routes:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: {RouteTableId: !Ref DatabaseRoutes, SubnetId: !Ref DatabaseSubnet1}
+  DatabaseSubnet2Routes:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: {RouteTableId: !Ref DatabaseRoutes, SubnetId: !Ref DatabaseSubnet2}
+  PrivateServerRoutes:
+    Type: AWS::EC2::RouteTable
+    Condition: UseNat
+    Properties: {VpcId: !Ref Vpc, Tags: [{Key: Name, Value: archi-server-private}]}
+  PrivateServerDefaultRoute:
+    Type: AWS::EC2::Route
+    Condition: UseNat
+    Properties: {RouteTableId: !Ref PrivateServerRoutes, DestinationCidrBlock: 0.0.0.0/0, NatGatewayId: !Ref NatGateway}
+  PrivateServerSubnetRoutes:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Condition: UseNat
+    Properties: {RouteTableId: !Ref PrivateServerRoutes, SubnetId: !Ref PrivateServerSubnet}
+
+  Address:   # the fixed public address of what the server sends: its own, or the NAT gateway's
+    Type: AWS::EC2::EIP
+    DependsOn: InternetGatewayAttachment
+    Properties: {Domain: vpc, Tags: [{Key: Name, Value: archi}]}
+  NatGateway:
+    Type: AWS::EC2::NatGateway
+    Condition: UseNat
+    Properties: {SubnetId: !Ref PublicSubnet, AllocationId: !GetAtt Address.AllocationId, Tags: [{Key: Name, Value: archi}]}
+  S3Endpoint:   # photos and dumps reach S3 without leaving Amazon's network
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId: !Ref Vpc
+      ServiceName: !Sub com.amazonaws.${AWS::Region}.s3
+      VpcEndpointType: Gateway
+      RouteTableIds: !If [UseNat, [!Ref PublicRoutes, !Ref PrivateServerRoutes], [!Ref PublicRoutes]]
+
+  ServerGroup:   # nothing may come in; `web` later adds CloudFront's own group on port 8000
+    Type: AWS::EC2::SecurityGroup
+    Properties: {GroupDescription: archi server, VpcId: !Ref Vpc, Tags: [{Key: Name, Value: archi-server}]}
+  DatabaseGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: archi database, reached from the server only
+      VpcId: !Ref Vpc
+      SecurityGroupIngress: [{IpProtocol: tcp, FromPort: 5432, ToPort: 5432, SourceSecurityGroupId: !Ref ServerGroup}]
+      Tags: [{Key: Name, Value: archi-database}]
+Outputs:
+  VpcId: {Value: !Ref Vpc, Export: {Name: archi-vpc}}
+  Zones: {Value: !Sub '${ServerZone} ${SecondZone}'}
+  Nat: {Value: !Ref Nat}
+  Suffix:   # makes bucket names unique in the world without showing the account number
+    Value: !Select [4, !Split ['-', !Select [2, !Split ['/', !Ref 'AWS::StackId']]]]
+    Export: {Name: archi-suffix}
+  ServerZone: {Value: !Ref ServerZone, Export: {Name: archi-server-zone}}
+  ServerSubnet: {Value: !If [UseNat, !Ref PrivateServerSubnet, !Ref PublicSubnet], Export: {Name: archi-server-subnet}}
+  ServerGroup: {Value: !Ref ServerGroup, Export: {Name: archi-server-group}}
+  AddressId: {Value: !GetAtt Address.AllocationId, Export: {Name: archi-address-id}}
+  Address: {Value: !Ref Address}
+  DatabaseSubnets: {Value: !Join [',', [!Ref DatabaseSubnet1, !Ref DatabaseSubnet2]], Export: {Name: archi-database-subnets}}
+  DatabaseGroup: {Value: !Ref DatabaseGroup, Export: {Name: archi-database-group}}

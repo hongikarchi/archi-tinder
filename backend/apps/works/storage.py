@@ -81,7 +81,7 @@ def _make_s3_client():
         endpoint_url=settings.R2_ENDPOINT_URL,
         aws_access_key_id=settings.R2_ACCESS_KEY_ID,
         aws_secret_access_key=settings.R2_SECRET_ACCESS_KEY,
-        region_name='auto',
+        region_name=settings.R2_REGION,
     )
 
 

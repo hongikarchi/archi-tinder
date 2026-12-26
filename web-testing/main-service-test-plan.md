@@ -27,7 +27,7 @@ Global fail gates:
 
 Global warning gates:
 
-- Initial cold Discovery, AI search, or session creation takes more than 30s but recovers.
+- Initial cold Discovery, taste search, or session creation takes more than 30s but recovers.
 - Swipe response regularly feels above 1.5s after warm-up.
 - Image skeletons remain longer than 8s while API already returned usable image URLs.
 - Non-critical LLM image/report generation fails but text report/results remain usable.
@@ -76,12 +76,11 @@ Failure:
 Implemented:
 
 - `/discovery` swipe deck with 10-card chunks.
-- Right swipe records Discovery like; left swipe records pass.
+- Right swipe records Discovery like; left swipe records dislike (legacy name: pass).
 - User taste state labels: cold, single, multi.
 - Prefetch at low deck count, sessionStorage deck cache, seen-card shake on reappearance.
 - 10-like trigger card that can promote Discovery draft into Taste analysis.
 - 50-like hard cap forcing Taste handoff.
-- Discovery likes stored in profile-level liked building list.
 
 Primary scenario:
 
@@ -110,16 +109,14 @@ Failure:
 - Promote starts a Taste session with missing/undefined building ID.
 - Deck empties while API still has cards.
 
-### 3. New Project And AI Search
+### 3. New Project And Taste Search
 
-Implemented:
+Implemented (Taste-start redesign — `docs/decisions/2026-10-11-taste-start-redesign.md`):
 
 - `/new` project setup with name, area range, and visibility.
-- `/search` conversational AI query parsing.
-- Preset query chips.
-- Multi-turn clarification support.
-- Structured filters, filter priority, visual description, image focus, and result preview strip.
-- Existing project chat persistence for update mode.
+- `/search`: type a query → send → JEV tag recognition (`/api/v1/taste/recognize/`) → tag chips + top-3 stacked cards with "N개 중 M개 일치".
+- Card stack navigation (swipe / arrow keys, clamped at 1 and 3), "다시 찾기" (`/api/v1/taste/cards/`), each new message is a fresh search (no tag carry-over); only the latest round shows the action buttons.
+- "이 세 장으로 스와이프 시작" starts a session whose first 3 cards are that round's cards.
 
 Primary scenario:
 
@@ -129,22 +126,22 @@ Primary scenario:
 4. Adjust area range, reset it.
 5. Continue to `/search`.
 6. Submit: `Modern museum in Japan with concrete and calm atmosphere`.
-7. If clarification appears, answer naturally.
-8. Confirm result strip and filter chips appear.
-9. Click `Start swiping`.
+7. Confirm tag chips and a 3-card stack appear; step through the cards; press "다시 찾기" once.
+8. Send a follow-up such as `일본일 필요는 없어` and confirm the Japan tag is dropped in the new round.
+9. Click "이 세 장으로 스와이프 시작" on a round.
 
 Success:
 
 - Cannot continue from `/new` without project name.
-- `/api/v1/parse-query/` returns either clarification or final results.
-- Final search state includes building previews and `Start swiping - N`.
-- Starting creates `/api/v1/analysis/sessions/` and navigates to `/swipe`.
+- `/api/v1/taste/recognize/` returns tags + up to 3 cards; chips show ✓/✕ per the front card.
+- Starting creates `/api/v1/analysis/sessions/` (with `taste_tags` + `start_ids`) and navigates to `/swipe`.
+- The first 3 swipe cards are the chosen round's cards, in order.
 - Project visibility setting persists after session/project creation.
 
 Failure:
 
-- AI message says results found but result strip is empty.
-- Search state disappears on refresh before starting.
+- A round shows tags but no cards while the DB has matching buildings.
+- Rounds disappear on refresh before starting.
 - Korean/CJK query is falsely rejected by byte limit.
 - Start button appears with zero usable results.
 
@@ -164,7 +161,7 @@ Implemented:
 
 Primary scenario:
 
-1. Enter `/swipe` from Discovery promotion or AI search.
+1. Enter `/swipe` from Discovery promotion or taste search.
 2. Dismiss tutorial if shown.
 3. Swipe 15-25 cards with mixed likes/dislikes.
 4. On first left swipe, confirm skip tutorial, then test cancel path in another run.
@@ -186,15 +183,14 @@ Failure:
 - Finish button opens report before last swipe write settles.
 - Refresh restarts taste from zero without explicit new-session action.
 
-### 5. Results, Bookmarks, And Report
+### 5. Results And Report
 
 Implemented:
 
 - `/result/:sessionId` persona report header.
 - Liked building carousel.
 - Top-K recommendation grid, lazy-loaded up to 50.
-- Bookmark toggle on result cards.
-- Building detail navigation with bookmark state reconciliation.
+- Building detail navigation from result cards.
 - Backend report generation on completion.
 
 Primary scenario:
@@ -202,25 +198,20 @@ Primary scenario:
 1. Complete Taste flow.
 2. Open persona report.
 3. Verify persona type, one-liner, liked buildings, top recommendations.
-4. Bookmark rank 1 and rank 8.
-5. Open bookmarked building detail, toggle bookmark there, go back.
-6. Save report/board and return to `/user/me`.
+4. Open a recommended building detail, go back.
+5. Save report/board and return to `/user/me`.
 
 Success:
 
 - `/api/v1/analysis/sessions/{id}/result/` returns liked and predicted images.
 - Top cards show image, title, rank, metadata.
-- Bookmark star updates optimistically and persists after refresh.
-- Detail page bookmark changes reconcile back to result grid.
 - Report page remains usable if persona image generation is slow or fails.
 
 Failure:
 
 - Results route says invalid session for a session just completed.
-- Bookmarked state differs between result grid, building detail, and board.
-- Saved IDs are duplicated after repeated toggles.
 
-### 6. User Profile, Boards, And Liked Buildings
+### 6. User Profile And Boards
 
 Implemented:
 
@@ -230,23 +221,20 @@ Implemented:
 - Board public/private visibility.
 - Owner-only board edit, delete, bulk visibility, bulk delete.
 - Follow/unfollow user, followers/following lists.
-- Liked Projects page from Discovery right swipes.
 - Saved Studios tab from architect follows.
 
 Primary scenario:
 
 1. Open `/user/me`.
 2. Confirm profile hero and board count.
-3. Open `Liked Projects`; verify Discovery likes appear.
-4. Return, open settings profile edit, update role/affiliation/bio, save.
-5. Upload avatar if test environment allows safe small image.
-6. Create or use at least two boards, toggle public/private, then refresh.
-7. Enter select mode, bulk-toggle visibility, then bulk-delete a disposable board.
+3. Open settings profile edit, update role/affiliation/bio, save.
+4. Upload avatar if test environment allows safe small image.
+5. Create or use at least two boards, toggle public/private, then refresh.
+6. Enter select mode, bulk-toggle visibility, then bulk-delete a disposable board.
 
 Success:
 
 - Profile fields persist after refresh and relogin.
-- Discovery liked buildings appear in `/liked-projects`.
 - Board visibility updates optimistically and persists.
 - Bulk action affects selected boards only.
 - Failed board action shows inline error and reverts UI.
@@ -297,16 +285,13 @@ Failure:
 - Radar chart fails when some axis score is missing.
 - React count goes negative or double-increments on repeated clicks.
 
-### 8. Building Detail And Save-To-Board
+### 8. Building Detail
 
 Implemented:
 
-- `/buildings/:buildingId` detail from result, board, liked, and architect surfaces.
+- `/buildings/:buildingId` detail from result, board, and architect surfaces.
 - Metadata cards, source link, visual description, atmosphere.
 - Gallery split by photos/drawings when metadata exists.
-- Bookmark when opened from recommendation result.
-- Save-to-board modal and new board creation from detail.
-- Guest verify gate when board limit requires promotion.
 
 Primary scenario:
 
@@ -314,22 +299,16 @@ Primary scenario:
 2. Verify title, architect, country/city/year/program/style/material metadata.
 3. Switch gallery filters: All, Photos, Drawings.
 4. Click source link in new tab if present.
-5. Save to an existing board.
-6. Create a new board from save modal, save building, then find board in profile.
 
 Success:
 
 - Invalid building ID shows error state, not crash.
 - Valid building loads through `/api/v1/images/batch/`.
 - Gallery filter buttons disable empty categories.
-- Save modal lists boards and creates new private board.
-- Saved building appears in chosen board after refresh.
 
 Failure:
 
 - Detail page cannot load a building that appeared in result/Discovery.
-- Save-to-board silently fails.
-- Modal creates board but does not save selected building.
 
 ### 9. Architect And Firm Profiles
 
@@ -414,7 +393,7 @@ Use these as web-test warnings, not automatic hard fails unless repeated.
 
 - App shell first meaningful render: under 3s warm, under 8s cold.
 - Discovery first card: under 8s warm, under 30s cold.
-- AI parse query: under 60s hard timeout; warning above 15s.
+- Taste recognize (tags + 3 cards): under 8s hard timeout; warning above 3s.
 - Session create first Taste card: under 30s hard timeout; warning above 10s.
 - Swipe API: target p50 under 500ms and p95 under 1500ms after warm-up.
 - Result fetch: under 8s.
@@ -438,5 +417,5 @@ For deployed main testing, update or wrap the runner before relying on it:
 Recommended minimum production smoke:
 
 1. Guest onboarding -> Discovery -> 10 likes -> promote -> 12 Taste swipes -> result.
-2. Handle/password register -> new project -> AI search -> swipe -> bookmark -> board detail/report.
+2. Handle/password register -> new project -> taste search -> swipe -> board detail/report.
 3. Profile/settings -> edit profile -> theme/font/language -> public board -> second-account reaction/follow.
