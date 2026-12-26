@@ -354,7 +354,7 @@ def _recent_promoted_session(profile, draft, seed_ids):
         .select_related('project')
         .order_by('-created_at')
     )
-    disliked = set(_draft_liked_id_only(list(draft.disliked_ids or []))) if draft else set()
+    disliked = set(_draft_liked_id_only(list(draft.disliked_ids or [])))
     for session in recent:
         if (session.original_seed_ids == seed_ids
                 # the pool was built without the dislikes: one in it is newer than the session
@@ -374,6 +374,192 @@ def _existing_session_response(request, session):
     response.data['filter_relaxed'] = session.current_pool_tier > 1   # as first answered
     logger.info('Discovery promote-to-taste: retry, reusing session=%s', session.session_id)
     return response
+
+
+def _resolve_promote_draft(profile, draft_id):
+    """The named draft, else this user's most-recently updated one, else None."""
+    draft = None
+    if draft_id:
+        draft = get_discovery_draft(profile, draft_id)
+
+    if draft is None:
+        # Fall back to the most-recently updated draft board for this user.
+        draft = (
+            Project.objects
+            .filter(user=profile, name__startswith=DISCOVERY_DRAFT_PREFIX)
+            .order_by('-updated_at')
+            .first()
+        )
+    return draft
+
+
+def _promote_seed_ids(draft):
+    """ALL draft likes (the promote threshold is a minimum gate, not a cap).
+
+    Deduped preserving order so identical building ids are not double-counted.
+    """
+    all_liked = list(draft.liked_ids or []) if draft else []
+    return list(dict.fromkeys(_draft_liked_id_only(all_liked)))
+
+
+def _fetch_promote_embeddings(draft, seed_ids):
+    """Seed and dislike-window embeddings in ONE round-trip: (embeddings, dislike ids)."""
+    dis_window = int(RC['taste_v2_dislike_window'])
+    dis_ids = [d for d in _draft_liked_id_only(list(draft.disliked_ids or []))
+               if isinstance(d, str)][-dis_window:] if dis_window > 0 else []
+    return engine.get_pool_embeddings(list(dict.fromkeys(seed_ids + dis_ids))), dis_ids
+
+
+def _seed_vectors(seed_ids, embeddings):
+    """Return (like_vectors, session_like_vectors, pref_vector) from seed embeddings.
+
+    All seeds use round=0 so they share identical recency weight — no decay
+    gradient is introduced across the contemporaneous Discovery batch.
+
+    Two parallel lists:
+      like_vectors         — old shape {embedding, round} for local MMR computation.
+      session_like_vectors — new shape {id, round} written to the session row.
+    Embeddings are cached at build time so hydration on first swipe always hits.
+    """
+    like_vectors = []
+    session_like_vectors = []
+    pref_vector = []
+    for bid in seed_ids:
+        emb = embeddings.get(bid)
+        if emb is None:
+            continue
+        emb_list = emb.tolist() if hasattr(emb, 'tolist') else list(emb)
+        like_vectors.append({'embedding': emb_list, 'round': 0})
+        session_like_vectors.append({'id': bid, 'round': 0})
+        cache_embedding(bid, emb_list)   # populate Django cache immediately
+        pref_vector = engine.update_preference_vector(pref_vector, emb_list, 'like')
+    return like_vectors, session_like_vectors, pref_vector
+
+
+def _build_promote_pool(profile, draft, seed_ids, pref_vector):
+    """Return (pool_ids, pool_tier); pool_ids is empty when nothing matches.
+
+    With a preference vector: HNSW nearest neighbours of the Discovery taste
+    vector, MMR-diversified (engine.create_taste_seeded_pool).
+    NOTE: create_pool_with_relaxation({}, [], seeds, v_initial=...) does NOT do
+    this — with empty filters and hyde_vinitial_enabled=False it returns a
+    uniformly random pool before seed injection, ignoring both v_initial and the
+    seeds. It is kept only as the fallback (no preference vector, or the HNSW
+    query failed).
+    """
+    pool_ids, current_pool_tier = [], 1
+    if pref_vector:
+        disliked_raw = _draft_liked_id_only(list(draft.disliked_ids or []))
+        exclude = [d for d in disliked_raw if isinstance(d, str)]
+        try:
+            pool_ids, _ = promote_prefetch.get_pool(
+                profile.id, draft.project_id, seed_ids, pref_vector, exclude,
+            )
+        except Exception as exc:
+            logger.warning('promote-to-taste: HNSW seeded pool failed, falling back (%s)', exc)
+            pool_ids = []
+    if not pool_ids:
+        pool_ids, _, current_pool_tier = engine.create_pool_with_relaxation(
+            {}, [], seed_ids,
+            v_initial=pref_vector if pref_vector else None,
+        )
+    return pool_ids, current_pool_tier
+
+
+def _choose_first_cards(pool_ids, pool_scores, seed_ids, like_vectors, dislike_embeddings,
+                        session_floor, seeded_count):
+    """Return (exposed_ids, served ids) via the taste_v2 selector."""
+    pool_embeddings = engine.get_pool_embeddings(pool_ids)
+
+    # Seed likes count as already-exposed; exclude them from pool serving
+    exposed_ids = [bid for bid in seed_ids if bid in set(pool_ids)]
+
+    ctx = session_selector.build_ctx(
+        pool_scores, [], like_vectors, dislike_embeddings,
+        [], session_floor, seeded_count,
+    )
+    # 3 cards for the response (next + 2 prefetch) + 2 for the first swipe's cache.
+    served = []
+    temp_exposed = list(exposed_ids)
+    for _ in range(5):
+        bid, _kind = session_selector.select_next(
+            pool_ids, temp_exposed, pool_embeddings, [], ctx)
+        if not bid:
+            break
+        served.append(bid)
+        temp_exposed.append(bid)
+    if not served:
+        non_exposed = [bid for bid in pool_ids if bid not in set(exposed_ids)]
+        served = non_exposed[:1] if non_exposed else pool_ids[:1]
+    return exposed_ids, served
+
+
+def _save_promoted_session(profile, draft, seed_ids, *, seeded_count, pref_vector, phase, pool_ids,
+                           pool_scores, exposed_ids, like_vectors, current_pool_tier, multimodal_floor):
+    """Return (new session, None), or (None, the session a parallel request made).
+
+    The session goes on the draft Project, so the user ends up with ONE board
+    holding both the Discovery likes and the new Taste session.
+    """
+    # taste_v2 marker. round_offset = seeded likes: convergence's minimum-swipe
+    # floor counts only swipes made in THIS session (current_round starts at seeded_count).
+    original_filters = {
+        session_pool.SELECTOR_KEY: session_pool.SELECTOR_V2,
+        'taste_tags': [],
+        'round_offset': seeded_count,
+    }
+
+    with transaction.atomic():
+        # Serialise promotes of one draft, then look again: a parallel
+        # request may have inserted its session while we computed.
+        Project.objects.select_for_update().get(pk=draft.pk)
+        existing = _recent_promoted_session(profile, draft, seed_ids)
+        if existing is not None:
+            return None, existing
+        session = AnalysisSession.objects.create(
+            user=profile,
+            project=draft,
+            phase=phase,
+            pool_ids=pool_ids,
+            pool_scores=pool_scores,
+            current_round=seeded_count,
+            preference_vector=pref_vector if pref_vector else [],
+            exposed_ids=exposed_ids,
+            initial_batch=[],   # no fixed start cards: the selector goes straight to match/check
+            like_vectors=like_vectors,
+            convergence_history=[],
+            previous_pref_vector=[],
+            original_filters=original_filters,
+            original_filter_priority=[],
+            original_seed_ids=list(seed_ids),
+            current_pool_tier=current_pool_tier,
+            v_initial=pref_vector if pref_vector else None,
+            original_q_text=None,
+            multimodal_floor=multimodal_floor,
+        )
+    return session, None
+
+
+def _evict_and_seed_prefetch(profile, project, session, seeded_count, served):
+    """Cache upkeep for a new promoted session (mirrors session_service.create_session)."""
+    evict_projects_list(profile.id)           # keyed by UserProfile.pk
+    evict_user_profile_detail(profile.user.id)  # keyed by User.pk (Django auth user)
+    evict_project_detail(str(project.project_id))
+
+    # Seed prefetch cache for first swipe (mirrors session_service F4).
+    # Promoted sessions start at current_round=seeded_count, so the first
+    # swipe's consumer reads prefetch:{sid}:{seeded_count + 1} (saved_current_round
+    # = current_round AFTER the first-swipe increment). Seed that exact key —
+    # not :1 — or the first Taste swipe always misses the seeded cache.
+    pf_seed = {
+        'prefetch_card_id': served[2] if len(served) > 2 else None,
+        'prefetch_card_2_id': served[3] if len(served) > 3 else None,
+    }
+    cache.set(
+        f'prefetch:{session.session_id}:{seeded_count + 1}',
+        pf_seed,
+        timeout=RC.get('async_prefetch_cache_timeout_seconds', 60),
+    )
 
 
 class DiscoveryPromoteView(APIView):
@@ -436,36 +622,11 @@ class DiscoveryPromoteView(APIView):
                 status=status.HTTP_401_UNAUTHORIZED,
             )
 
-        draft_id = request.data.get('draft_id', None)
-
-        # ── 1. Resolve the draft board ─────────────────────────────────────
-        draft = None
-        if draft_id:
-            draft = get_discovery_draft(profile, draft_id)
-
-        if draft is None:
-            # Fall back to the most-recently updated draft board for this user.
-            draft = (
-                Project.objects
-                .filter(user=profile, name__startswith=DISCOVERY_DRAFT_PREFIX)
-                .order_by('-updated_at')
-                .first()
-            )
-
+        draft = _resolve_promote_draft(profile, request.data.get('draft_id', None))
         promote_threshold = RC.get('discovery_promote_threshold', 10)
         multimodal_floor = RC.get('k_clusters', 2)   # need >= k points to form k centroids
-
-        # Take ALL draft likes (promote_threshold is now a minimum gate, not a cap).
-        # Dedupe preserving order so identical building ids are not double-counted.
-        all_liked = list(draft.liked_ids or []) if draft else []
-        _seed_ids_raw = _draft_liked_id_only(all_liked)
-        seen_seed = set()
-        seed_ids = []
-        for _sid in _seed_ids_raw:
-            if _sid not in seen_seed:
-                seen_seed.add(_sid)
-                seed_ids.append(_sid)
-
+        seed_ids = _promote_seed_ids(draft)
+        # Also guarantees a draft below: no draft means no seeds.
         if len(seed_ids) < promote_threshold:
             return Response(
                 {'detail': 'not_enough_likes'},
@@ -490,33 +651,8 @@ class DiscoveryPromoteView(APIView):
         if existing is not None:
             return _existing_session_response(request, existing)
 
-        # ── 2. Fetch seed + dislike-window embeddings (ONE round-trip) ─────
-        _dis_window = int(RC['taste_v2_dislike_window'])
-        _dis_ids = [d for d in (_draft_liked_id_only(list(draft.disliked_ids or [])) if draft else [])
-                    if isinstance(d, str)][-_dis_window:] if _dis_window > 0 else []
-        _early_embeddings = engine.get_pool_embeddings(list(dict.fromkeys(seed_ids + _dis_ids)))
-        pool_embeddings_seed = {bid: _early_embeddings[bid] for bid in seed_ids if bid in _early_embeddings}
-
-        # Build like_vectors and preference_vector from seed embeddings.
-        # All seeds use round=0 so they share identical recency weight — no decay
-        # gradient is introduced across the contemporaneous Discovery batch.
-        #
-        # Two parallel lists:
-        #   like_vectors       — old shape {embedding, round} for local MMR computation below.
-        #   session_like_vectors — new shape {id, round} written to the session row.
-        # Embeddings are cached at build time so hydration on first swipe always hits.
-        like_vectors = []
-        session_like_vectors = []
-        pref_vector = []
-        for bid in seed_ids:
-            emb = pool_embeddings_seed.get(bid)
-            if emb is None:
-                continue
-            emb_list = emb.tolist() if hasattr(emb, 'tolist') else list(emb)
-            like_vectors.append({'embedding': emb_list, 'round': 0})
-            session_like_vectors.append({'id': bid, 'round': 0})
-            cache_embedding(bid, emb_list)   # populate Django cache immediately
-            pref_vector = engine.update_preference_vector(pref_vector, emb_list, 'like')
+        embeddings, dis_ids = _fetch_promote_embeddings(draft, seed_ids)
+        like_vectors, session_like_vectors, pref_vector = _seed_vectors(seed_ids, embeddings)
 
         # Determine phase based on how many seeds were successfully embedded.
         # session_floor activates multi-centroid K-Means immediately for analyzing sessions.
@@ -524,155 +660,45 @@ class DiscoveryPromoteView(APIView):
         phase = 'analyzing' if swipe_rules.should_enter_analyzing(seeded_count) else 'exploring'
         session_floor = multimodal_floor if phase == 'analyzing' else None
 
-        # ── 3. Build the pool ──────────────────────────────────────────────
-        # With a preference vector: HNSW nearest neighbours of the Discovery
-        # taste vector, MMR-diversified (engine.create_taste_seeded_pool).
-        # NOTE: create_pool_with_relaxation({}, [], seeds, v_initial=...) does
-        # NOT do this — with empty filters and hyde_vinitial_enabled=False it
-        # returns a uniformly random pool before seed injection, ignoring both
-        # v_initial and the seeds. It is kept only as the fallback (no
-        # preference vector, or the HNSW query failed).
-        pool_ids, pool_scores, current_pool_tier = [], {}, 1
-        if pref_vector:
-            _disliked_raw = _draft_liked_id_only(list(draft.disliked_ids or [])) if draft else []
-            _exclude = [d for d in _disliked_raw if isinstance(d, str)]
-            try:
-                pool_ids, pool_scores = promote_prefetch.get_pool(
-                    profile.id, draft.project_id, seed_ids, pref_vector, _exclude,
-                )
-            except Exception as exc:
-                logger.warning('promote-to-taste: HNSW seeded pool failed, falling back (%s)', exc)
-                pool_ids, pool_scores = [], {}
-        if not pool_ids:
-            pool_ids, pool_scores, current_pool_tier = engine.create_pool_with_relaxation(
-                {}, [], seed_ids,
-                v_initial=pref_vector if pref_vector else None,
-            )
-
+        pool_ids, current_pool_tier = _build_promote_pool(profile, draft, seed_ids, pref_vector)
         if not pool_ids:
             return Response(
                 {'detail': 'No buildings match your criteria'},
                 status=status.HTTP_404_NOT_FOUND,
             )
 
-        # ── 4. Pool embeddings + first cards via the taste_v2 selector ─────
-        pool_embeddings = engine.get_pool_embeddings(pool_ids)
-
-        # Seed likes count as already-exposed; exclude them from pool serving
-        exposed_ids = [bid for bid in seed_ids if bid in set(pool_ids)]
-
         # No tags -> every tag score is 0 (w_want = 0 => w_tag = 0): the selector ranks
         # by like-embedding relevance + dislike penalty, with check cards mixed in.
-        # pool_scores from the seeded pool are on another scale -> reset to zeros.
+        # Scores from the seeded pool are on another scale -> zeros.
         pool_scores = {bid: 0.0 for bid in pool_ids}
-
-        _dis_map = _early_embeddings   # fetched with the seeds above (no extra query)
-        _ctx = session_selector.build_ctx(
-            pool_scores, [], like_vectors, [_dis_map[d] for d in _dis_ids if d in _dis_map],
-            [], session_floor, seeded_count,
+        exposed_ids, served = _choose_first_cards(
+            pool_ids, pool_scores, seed_ids, like_vectors,
+            [embeddings[d] for d in dis_ids if d in embeddings],
+            session_floor, seeded_count,
         )
-        # 3 cards for the response (next + 2 prefetch) + 2 for the first swipe's cache.
-        served = []
-        temp_exposed = list(exposed_ids)
-        for _ in range(5):
-            bid, _kind = session_selector.select_next(
-                pool_ids, temp_exposed, pool_embeddings, [], _ctx)
-            if not bid:
-                break
-            served.append(bid)
-            temp_exposed.append(bid)
-        if not served:
-            non_exposed = [bid for bid in pool_ids if bid not in set(exposed_ids)]
-            served = non_exposed[:1] if non_exposed else pool_ids[:1]
 
-        # ── 5. Fetch first 3 cards for next_image + prefetch ──────────────
-        _initial_cards = engine.get_buildings_by_ids(served[:3])
-        first_card = _initial_cards[0] if len(_initial_cards) > 0 else None
-        prefetch_card = _initial_cards[1] if len(_initial_cards) > 1 else None
-        prefetch_card_2 = _initial_cards[2] if len(_initial_cards) > 2 else None
+        # First 3 cards for next_image + prefetch
+        cards = engine.get_buildings_by_ids(served[:3])
+        first_card = cards[0] if len(cards) > 0 else None
+        prefetch_card = cards[1] if len(cards) > 1 else None
+        prefetch_card_2 = cards[2] if len(cards) > 2 else None
 
-        # ── 6. Persist AnalysisSession (reuse the draft Project) ─────────
-        # Reuse the existing draft board so the user ends up with ONE board
-        # (their discovery_YYMMDD_HHMM board) containing both Discovery likes
-        # (already in liked_ids) and the new Taste session, rather than a
-        # second 'Discovery 취향 탐색' board.  If for some reason draft is None
-        # at this point (shouldn't happen — the not_enough_likes guard above
-        # ensures draft was resolved), create a new project as fallback.
-        # Defense (from #257): seed liked_ids on the fallback create as well,
-        # so report generation (which reads project.liked_ids) never returns
-        # 400 "No liked buildings yet" even if the not_enough_likes guard is
-        # ever loosened.  Shape matches swipe_service.py's canonical write:
-        # {id: str, intensity: float}.
-        seed_liked_ids = [{'id': sid, 'intensity': 1.0} for sid in seed_ids]
-        # taste_v2 marker. round_offset = seeded likes: convergence's minimum-swipe
-        # floor counts only swipes made in THIS session (current_round starts at seeded_count).
-        original_filters = {
-            session_pool.SELECTOR_KEY: session_pool.SELECTOR_V2,
-            'taste_tags': [],
-            'round_offset': seeded_count,
-        }
-
-        existing = None
-        with transaction.atomic():
-            if draft is not None:
-                project = draft
-                # Serialise promotes of one draft, then look again: a parallel
-                # request may have inserted its session while we computed.
-                Project.objects.select_for_update().get(pk=draft.pk)
-                existing = _recent_promoted_session(profile, draft, seed_ids)
-            else:
-                project = Project.objects.create(
-                    user=profile,
-                    name='Discovery 취향 탐색',
-                    filters={},
-                    raw_query=None,
-                    liked_ids=seed_liked_ids,
-                )
-            if existing is None:
-                session = AnalysisSession.objects.create(
-                    user=profile,
-                    project=project,
-                    phase=phase,
-                    pool_ids=pool_ids,
-                    pool_scores=pool_scores,
-                    current_round=seeded_count,
-                    preference_vector=pref_vector if pref_vector else [],
-                    exposed_ids=exposed_ids + served[:1],
-                    initial_batch=[],   # no fixed start cards: the selector goes straight to match/check
-                    like_vectors=session_like_vectors,
-                    convergence_history=[],
-                    previous_pref_vector=[],
-                    original_filters=original_filters,
-                    original_filter_priority=[],
-                    original_seed_ids=list(seed_ids),
-                    current_pool_tier=current_pool_tier,
-                    v_initial=pref_vector if pref_vector else None,
-                    original_q_text=None,
-                    multimodal_floor=session_floor,
-                )
-
+        session, existing = _save_promoted_session(
+            profile, draft, seed_ids,
+            seeded_count=seeded_count,
+            pref_vector=pref_vector,
+            phase=phase,
+            pool_ids=pool_ids,
+            pool_scores=pool_scores,
+            exposed_ids=exposed_ids + served[:1],
+            like_vectors=session_like_vectors,
+            current_pool_tier=current_pool_tier,
+            multimodal_floor=session_floor,
+        )
         if existing is not None:
             return _existing_session_response(request, existing)
 
-        # ── 7. Evict caches (mirrors session_service.create_session) ──────
-        evict_projects_list(profile.id)           # keyed by UserProfile.pk
-        evict_user_profile_detail(profile.user.id)  # keyed by User.pk (Django auth user)
-        evict_project_detail(str(project.project_id))
-
-        # Seed prefetch cache for first swipe (mirrors session_service F4).
-        # Promoted sessions start at current_round=seeded_count, so the first
-        # swipe's consumer reads prefetch:{sid}:{seeded_count + 1} (saved_current_round
-        # = current_round AFTER the first-swipe increment). Seed that exact key —
-        # not :1 — or the first Taste swipe always misses the seeded cache.
-        _pf_seed = {
-            'prefetch_card_id': served[2] if len(served) > 2 else None,
-            'prefetch_card_2_id': served[3] if len(served) > 3 else None,
-        }
-        cache.set(
-            f'prefetch:{session.session_id}:{seeded_count + 1}',
-            _pf_seed,
-            timeout=RC.get('async_prefetch_cache_timeout_seconds', 60),
-        )
+        _evict_and_seed_prefetch(profile, draft, session, seeded_count, served)
 
         logger.info(
             'Discovery promote-to-taste: session=%s profile=%s seeds=%d phase=%s pool=%d',
@@ -681,7 +707,7 @@ class DiscoveryPromoteView(APIView):
 
         return Response({
             'session_id': str(session.session_id),
-            'project_id': str(project.project_id),
+            'project_id': str(draft.project_id),
             'session_status': session.status,
             'next_image': first_card,
             'prefetch_image': prefetch_card,
