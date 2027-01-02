@@ -456,6 +456,8 @@ def _fetch_candidates(exclude_ids, dislike_centroid, chunk_size):
     # sample_pct is a controlled float from settings (not user input) — safe to
     # inline. Trade-off: SYSTEM sampling is block-clustered; FPS + local/global
     # split downstream restore diversity.
+    # The sample comes in table order, so it is shuffled before the LIMIT; else the
+    # end of the table, where new buildings are, is never drawn (#687).
     sample_pct = float(RC.get('discovery_tablesample_pct', 2.0))
     params_1 = []
     where_parts = ['is_publishable = true']
@@ -470,7 +472,8 @@ def _fetch_candidates(exclude_ids, dislike_centroid, chunk_size):
     with conn.cursor() as cur:
         cur.execute(
             f'SELECT canonical_bld_id FROM canonical_v2_buildings'
-            f' TABLESAMPLE SYSTEM ({sample_pct}) {where_sql} LIMIT %s',
+            f' TABLESAMPLE SYSTEM ({sample_pct}) {where_sql}'
+            ' ORDER BY random() LIMIT %s',
             params_1,
         )
         sampled_ids = [row[0] for row in cur.fetchall()]

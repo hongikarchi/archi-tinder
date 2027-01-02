@@ -40,14 +40,15 @@ def build_pool():
         sample_pct = float(rc.get('discovery_tablesample_pct', 2.0))
         conn = _dj_connections['buildings']
 
-        # TABLESAMPLE SYSTEM, same bounded sampling as the per-request path.
+        # TABLESAMPLE SYSTEM, same bounded and shuffled sampling as the per-request path.
         # sample_pct is a settings float (not user input) so inlining is safe.
         sampled_ids = []
         for _attempt in range(3):
             with conn.cursor() as cur:
                 cur.execute(
                     f'SELECT canonical_bld_id FROM canonical_v2_buildings'
-                    f' TABLESAMPLE SYSTEM ({sample_pct}) WHERE is_publishable = true LIMIT %s',
+                    f' TABLESAMPLE SYSTEM ({sample_pct}) WHERE is_publishable = true'
+                    ' ORDER BY random() LIMIT %s',
                     [size],
                 )
                 sampled_ids = [r[0] for r in cur.fetchall()]
